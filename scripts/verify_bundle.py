@@ -1,0 +1,26 @@
+"""Reject unresolved or machine-specific libraries in the distributed app."""
+from pathlib import Path
+import subprocess
+import sys
+
+bundle = Path(sys.argv[1]).resolve()
+runtime = bundle / "Contents/Resources/Runtime"
+checked = 0
+for binary in bundle.rglob("*"):
+    if binary.suffix not in {".so", ".dylib"} and binary.name not in {"NightCity", "python3.14"}:
+        continue
+    if not binary.is_file():
+        continue
+    listing = subprocess.check_output(["otool", "-L", binary], text=True)
+    for line in listing.splitlines()[1:]:
+        lib = line.strip().split(" (", 1)[0]
+        if lib.startswith(("/usr/lib/", "/System/Library/")):
+            continue
+        if lib.startswith("@rpath/libswift") and binary.name == "NightCity":
+            continue  # Swift system runtime supplied by the deployment target.
+        resolved = lib.replace("@loader_path/", str(binary.parent) + "/").replace(
+            "@executable_path/", str(binary.parent) + "/")
+        if not Path(resolved).is_file() or not Path(resolved).resolve().is_relative_to(bundle):
+            raise SystemExit(f"Unresolved library in {binary.name}: {lib}")
+    checked += 1
+print(f"Verified dependencies for {checked} Mach-O files.")

@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.21)
+project(NightCityCheck LANGUAGES CXX)
+add_library(NightCityCheck SHARED Check.cpp)
+target_compile_features(NightCityCheck PRIVATE cxx_std_20)
+target_compile_definitions(NightCityCheck PRIVATE RED4EXT_PLATFORM_MACOS RED4EXT_HEADER_ONLY)
+target_include_directories(NightCityCheck PRIVATE "${RED4EXT_SDK_DIR}/include")
+set_target_properties(NightCityCheck PROPERTIES PREFIX "" OSX_ARCHITECTURES arm64)

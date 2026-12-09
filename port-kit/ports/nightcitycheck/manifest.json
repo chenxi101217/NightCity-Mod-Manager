@@ -1,0 +1,5 @@
+{
+  "plugin": "NightCityCheck",
+  "mod_version": "1.0.0",
+  "dylib": "NightCityCheck.dylib"
+}
