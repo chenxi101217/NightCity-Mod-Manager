@@ -1,6 +1,6 @@
-# Third-party notices · 第三方声明
+# Third-party notices
 
-The manager uses the MIT license in the repository root. The following components retain their own terms. / 管理器原创代码采用根目录的 MIT 许可证，下列组件保留各自许可。
+The manager uses the MIT license in the repository root. The following components retain their own terms.
 
 | Component | Distribution | Notice |
 |---|---|---|

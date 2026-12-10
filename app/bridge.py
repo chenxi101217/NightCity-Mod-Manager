@@ -82,7 +82,7 @@ def history(root):
 
 
 def version_report(root, profile):
-    """结构化的版本/兼容性信息，供 GUI 的“更新状态”页展示。"""
+    """Return structured version and compatibility data for the Updates panel."""
     report = {"profile": profile, "verdict": "unknown"}
     try:
         binary, info = installer.check_game(root, profile)

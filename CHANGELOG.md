@@ -1,25 +1,22 @@
-# Changelog · 更新日志
+# Changelog
 
 ## 3.0.0-beta.1
 
-[English and Chinese release notes / 中英文版本说明](docs/RELEASE.md)
+See the [release notes](docs/RELEASE.md).
 
+## 2.1.0 (Enhanced Edition)
 
-## 2.1.0（增强版）
+- Added install status filters, new and replacement file counts, and a replacements-only preview.
+- Rescanned packages after switching game targets, installing, or rolling back. Corrected the install button label after a failed preview and displayed errors from Mac port operations.
+- Added a separate bundle identifier and preferences. Aligned the app's minimum deployment target with macOS 26.
 
-- 新增安装状态筛选，以及预览中的新增、覆盖计数和覆盖文件筛选。
-- 切换游戏、安装和回退后重新扫描安装包。修正预览失败时的按钮文字，显示移植操作错误。
-- 独立应用标识和偏好设置，GUI 最低系统版本与应用声明的 macOS 26 对齐。
+## 2.0.0
 
-## 2.0.0（2026-12）
-
-首个公开发布版本：
-
-- 通用化：不绑定任何特定 Mod 或用户目录；默认来源 `~/Documents/CyberpunkMods`
-- 动态游戏版本检测（Mach-O UUID + 版本号），不再硬编码任何版本
-- 「更新状态」页：RED4ext 兼容判定、版本漂移检测、注入签名检查、更新指引
-- 「Mac 移植」页：新版 Mod 的接口差异分析、机械重打包、dylib 自动重建（cmake/clang + 装载器门禁）
-- Mod 列表：安装状态徽章、名称筛选、依赖自动识别说明
-- 「全部回退」：大版本更新后一键恢复未安装状态
-- 安装按钮状态提示（“已安装齐全”等）与预览解释
-- 发布级文档：README / LICENSE / 构建脚本 / 移植指南
+- Added support for arbitrary mod and game folders, with `~/Documents/CyberpunkMods` as the default source.
+- Detected the game version and Mach-O UUID dynamically.
+- Added checks for RED4ext compatibility, game version changes, and injection settings, with update instructions.
+- Added Mac port tools for comparing native interfaces, repackaging ZIPs, and rebuilding compatible dylibs with CMake and the RED4ext checker.
+- Added install status badges, name filtering, and dependency reporting.
+- Added rollback for all recorded installations.
+- Added clearer install button states and preview explanations.
+- Included the README, license, build script, and porting guide.

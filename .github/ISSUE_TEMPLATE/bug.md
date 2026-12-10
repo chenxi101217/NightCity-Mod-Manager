@@ -1,14 +1,16 @@
 ---
-name: Bug report / 问题反馈
-about: Report an installation or interface problem / 反馈安装或界面问题
+name: Bug report
+about: Report an installation or interface problem
 ---
 
-**Environment / 环境**
-App version, macOS version, game version, Steam Mac or CrossOver.
+**Environment**
 
-**Steps / 复现步骤**
+App version, macOS version, game version, and whether the game runs natively or through CrossOver.
 
-**Expected and observed result / 预期和实际结果**
+**Steps to reproduce**
 
-**Game check or preview / 游戏检查或预览**
-Paste relevant lines after reviewing personal paths. 粘贴相关检查信息前请检查个人路径。
+**Expected and observed results**
+
+**Game check or preview**
+
+Paste the relevant lines after reviewing them for personal file paths.

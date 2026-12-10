@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Cyberpunk 2077 mod installer for macOS. Python 3.10+, standard library only.
 
-通用版本：不依赖任何特定 Mod；游戏版本动态检测；内置可扩展的 Mac 移植引擎（port-kit/ports）。
+Detects game versions dynamically and supports extensible Mac ports under port-kit/ports.
 """
 
 from i18n import tr
@@ -27,13 +27,13 @@ from uuid import UUID, uuid4
 from zipfile import BadZipFile, ZipFile, ZipInfo
 from zlib import crc32
 
-# 默认来源目录（GUI 可随时更改；安装器不依赖固定目录）
+# The user can override the default mod source folder.
 SOURCE = Path.home() / "Documents" / "CyberpunkMods"
 BOTTLES = Path.home() / "Library/Application Support/CrossOver/Bottles"
 WIN_EXE = "bin/x64/Cyberpunk2077.exe"
 MAC_APP = "Cyberpunk2077.app"
 MAC_EXE = f"{MAC_APP}/Contents/MacOS/Cyberpunk2077"
-WIN_REFERENCE_VERSION = (3, 0, 88, 46235)  # 仅用于展示“已知”的 Windows 版本，不作为安装门槛
+WIN_REFERENCE_VERSION = (3, 0, 88, 46235)  # Displayed for reference only.
 RED4EXT_URL = "https://github.com/codeman101/RED4ext-macos/releases"
 REDSCRIPT_URL = "https://github.com/jac3km4/redscript/releases"
 STATE = ".cp2077-mod-installer"
@@ -240,7 +240,7 @@ def windows_version(path):
 
 
 def macho_uuid(path):
-    """Thin arm64 Mach-O 的 LC_UUID，返回大写字符串；失败返回 None（不依赖命令行工具）。"""
+    """Read the uppercase LC_UUID from a thin arm64 Mach-O. Return None if unavailable."""
     try:
         with path.open("rb") as handle:
             header = handle.read(32)
@@ -262,7 +262,7 @@ def macho_uuid(path):
 
 
 def plist_version(path):
-    """从 Info.plist（XML）读取版本号，不依赖 plistlib（内置 Python 可能缺 pyexpat）。"""
+    """Read the version from XML Info.plist without requiring the pyexpat module."""
     try:
         text = path.read_text(encoding="utf-8", errors="replace")
         for key in ("CFBundleShortVersionString", "CFBundleVersion"):
@@ -275,13 +275,13 @@ def plist_version(path):
 
 
 def native_game_info(root):
-    """原生游戏动态信息：版本号（Info.plist）+ 主程序 UUID。"""
+    """Read the native bundle version and executable UUID."""
     version = plist_version(root / f"{MAC_APP}/Contents/Info.plist")
     return {"version": version, "uuid": macho_uuid(root / MAC_EXE)}
 
 
 def red4ext_info(root):
-    """RED4ext-macos 装载器信息：自身版本 + 支持的（游戏版本, UUID）。"""
+    """Read the RED4ext-macos loader version and supported game version and UUID."""
     info = {"loader": None, "supported_version": None, "supported_uuid": None}
     version_file = root / "red4ext/VERSION"
     if version_file.is_file():
@@ -308,7 +308,7 @@ def red4ext_info(root):
 
 
 def support_verdict(game_info, red4ext):
-    """("ok"|"mismatch"|"missing", 中文说明)。UUID 是版本判定的权威依据。"""
+    """Return the compatibility status and a localized message. The executable UUID determines compatibility."""
     if not red4ext["supported_uuid"]:
         return "missing", tr("未安装 RED4ext（或缺少地址库），Mod 无法加载")
     if game_info.get("uuid") and red4ext["supported_uuid"] != game_info["uuid"]:
@@ -338,7 +338,7 @@ def write_state(state, profile, game_info):
 
 
 def drift_message(state, profile, game_info):
-    """游戏版本与上次记录不同时的提示；无记录或未变化返回 None。"""
+    """Report a game version change since the last recorded install, or return None."""
     previous = read_state(state).get(profile) or {}
     if not previous or not game_info.get("uuid"):
         return None
@@ -359,7 +359,7 @@ def installed_plugins(root):
 
 
 def injection_ready(root):
-    """游戏二进制是否带 RED4ext 注入所需的 entitlements（Steam 更新后会重置）。"""
+    """Check whether the native executable has the entitlements required by RED4ext."""
     binary = root / MAC_EXE
     if not binary.is_file():
         return False
@@ -369,7 +369,7 @@ def injection_ready(root):
 
 
 def check_game(root, profile):
-    """返回 (主程序路径, 版本信息 dict)。硬性门槛只剩“游戏本体存在”；版本差异只报告不阻止安装。"""
+    """Validate the game installation and return its executable path and version information."""
     if profile == "crossover":
         binary = game_path(root, WIN_EXE)
         archives = root / "archive/pc/content"
@@ -502,8 +502,7 @@ def plan(args, root):
                 if suffix in WINDOWS_ONLY or rel.lower().startswith("bin/x64/plugins/"):
                     raise ModError(
                         tr("{p0} 的核心组件是 Windows 版 RED4ext 插件 {p1}：原生 macOS 游戏无法加载 .dll/.exe/.asi。请改用作者发布的 macOS 版（.dylib，例如 Codeware/ArchiveXL/TweakXL 都有 Mac 构建）；若作者没有提供 Mac 版，此 Mod 只能配合 CrossOver 的 Windows 版游戏安装。").format(p0=item.path.name, p1=rel))
-                # macOS RED4ext 插件本来就是 .dylib（例如 Codeware.dylib），
-                # 与 Windows 组件不同，原生模式允许安装；启动器会自行校验插件是否匹配当前构建。
+                # Native RED4ext plugins use dylibs. The loader checks compatibility when the game starts.
                 if rel.lower().startswith("archive/pc/mod/"):
                     rel = "archive/Mac/mod/" + rel[len("archive/pc/mod/"):]
             elif suffix == ".dylib" or rel.lower().startswith("archive/mac/mod/"):
@@ -534,8 +533,8 @@ def zip_match(path, info):
 
 
 def package_state(root, package, profile):
-    """包相对当前游戏目录的安装状态：installed / updatable / available / invalid。
-    大文件（>16 MiB）只按大小比对，避免扫描时全量校验大归档。"""
+    """Classify a package against the current game directory.
+    Compare files larger than 16 MiB by size to keep scans fast."""
     if package.errors or not package.members:
         return "invalid"
     present = 0
@@ -810,9 +809,9 @@ def reset(root):
     print(tr("已全部回退 {p0} 笔安装，游戏目录已恢复到未安装状态").format(p0=len(targets)))
 
 
-# ---------------------------------------------------------------- Mac 移植引擎
-# 通用、可扩展：port-kit/ports/<Plugin>/manifest.json 描述每个移植项目。
-# 没有对应移植项目时，机械重打包（去 Windows 组件、迁移 tweaks）仍可用，dylib 则需人工移植。
+# Mac porting engine.
+# Each project has a manifest under port-kit/ports. ZIPs can be repackaged without
+# a matching port project, but rebuilding a dylib requires its native source.
 
 def port_kit():
     custom = os.environ.get("NIGHTCITY_PORT_KIT")
@@ -829,7 +828,7 @@ def port_kit():
 
 
 def find_ports(kit):
-    """扫描 port-kit/ports/*/manifest.json，返回 {插件名小写: 移植项目 dict}。"""
+    """Load port manifests and index them by case-folded plugin name."""
     ports = {}
     for manifest in sorted((kit / "ports").glob("*/manifest.json")):
         try:
@@ -874,7 +873,7 @@ def zip_plugin_dirs(zip_path):
 
 
 def parse_native_surface(text, source_name):
-    """从 reds 源码提取 public native 声明（func/struct/class/let）。"""
+    """Extract public native functions, structs, classes, and fields from redscript."""
     surface = []
     for number, line in enumerate(text.splitlines(), 1):
         stripped = line.strip()
@@ -919,7 +918,7 @@ def reference_surface_for(port):
 
 
 def diff_surface(current, reference):
-    """level: 0 一致 / 1 仅新增 / 2 破坏性变化。"""
+    """Return the severity and differences. Levels 0, 1 and 2 mean match, additions and breaking changes."""
     ref_map = {(e["kind"], e["name"]): e for e in reference}
     current_map = {(e["kind"], e["name"]): e for e in current}
     added = [e for key, e in current_map.items() if key not in ref_map]
@@ -975,7 +974,7 @@ def port_build(root, profile, port):
         raise ModError(tr("缺少 CMake。请安装 CMake 和 Xcode 命令行工具。"))
     source_dir = port["dir"] / "source"
     dylib_name = port.get("dylib") or f"{port['plugin']}.dylib"
-    # 构建目录放在用户数据目录，避免往 App 包内写入。
+    # Build in Application Support so the signed app bundle stays intact.
     build_dir = (Path.home() / "Library/Application Support/Cyberpunk2077-Mac-Mod-Manager/port-build"
                  / port["plugin"] / hashlib.sha256(os.fsencode(source_dir)).hexdigest()[:12]).resolve()
     configure = subprocess.run(
@@ -1003,8 +1002,8 @@ def port_build(root, profile, port):
 
 
 def port_package(zip_path, output_dir, root, profile):
-    """机械重打包：去 Windows 组件、迁移 tweaks；有匹配移植项目时尝试重建 dylib。
-    返回生成的 ZIP 路径。"""
+    """Repackage a ZIP for Mac, rebuilding dylibs when matching projects are available.
+    Return the generated ZIP path."""
     kit = port_kit()
     ports = find_ports(kit)
     plugin_dirs = zip_plugin_dirs(zip_path)

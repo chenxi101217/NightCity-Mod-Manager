@@ -2,15 +2,15 @@
 
 **Preview every file a Cyberpunk 2077 mod will change on your Mac.** Choose the native Steam edition or the Windows edition inside CrossOver, review dependencies and replacements, then install with a recoverable file journal.
 
-[简体中文](README.zh-CN.md) · [Release notes](docs/RELEASE.md) · [Mac ports](docs/PORTING.md)
+[Simplified Chinese user guide](README.zh-CN.md) · [Release notes](docs/RELEASE.md) · [Mac ports](docs/PORTING.md)
 
 ![English app window showing two selected packages, install order and a file that will be backed up](docs/preview-en.png)
 
 ## Get started
 
 1. On an **Apple Silicon Mac running macOS 26 or later**, download the arm64 app ZIP from **Releases**, extract it and move **Night City Mod Manager.app** to Applications. The beta uses an ad-hoc signature. Apple notarization is pending. To verify the download, put the ZIP and the release's `SHA256SUMS` together and run `shasum -a 256 -c SHA256SUMS`.
-2. Choose **English** or **简体中文** in the header. Select your game edition. Use **Choose game folder** if auto-detect finds zero or multiple installations. The native profile targets the Steam Mac game.
-3. Drop mod ZIPs into the library, or choose a source folder and **Rescan**. Store mod ZIPs in `mods/` and dependencies in `frameworks/` or `前置mods/`. A single ZIP may also be added directly.
+2. Choose **English** or **Simplified Chinese** in the header. Select your game edition. Use **Choose game folder** if auto-detect finds zero or multiple installations. The native profile targets the Steam Mac game.
+3. Drop mod ZIPs into the library, or choose a source folder and **Rescan**. Store mod ZIPs in `mods/` and dependencies in `frameworks/`. A single ZIP may also be added directly.
 4. Select packages and choose **Preview install**. Review missing dependencies, install order and the replacement list. **Replacements only** filters the view. Installing applies the entire plan. Quit the game before confirming.
 5. Sign in to Steam and use **Launch game**. Use **History** to roll back one installation or all recorded installations, newest first. If a file has since changed, rollback stops and identifies it. Keep the game folder’s `.cp2077-mod-installer/` directory with its backups.
 
