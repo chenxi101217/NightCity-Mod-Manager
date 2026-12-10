@@ -1,6 +1,6 @@
 # Third-party notices
 
-The manager uses the MIT license in the repository root. The following components retain their own terms.
+Night City Mod Manager is an independent community tool for Cyberpunk 2077. Cyberpunk 2077 belongs to CD PROJEKT RED. The MIT license in the repository root covers the manager’s original code. The components below retain their own terms.
 
 | Component | Distribution | Notice |
 |---|---|---|

@@ -104,7 +104,7 @@
   "插件 {p0} → CrossOver 配置不重建 dylib（Windows 组件由原版包提供）": "Skipping native rebuild for {p0} in CrossOver mode",
   " Mac 原生版 (自动转换).zip": " Mac (converted).zip",
   "已生成 Mac 版安装包 → {p0}": "Created Mac package → {p0}",
-  "赛博朋克 2077 Mod 安装器（macOS 通用版）": "Cyberpunk 2077 Mod Manager for macOS",
+  "Night City Mod Manager · Cyberpunk 2077（macOS）": "Night City Mod Manager · Cyberpunk 2077 (macOS)",
   "包含“mods”和“前置mods”的目录": "Folder containing mods/ and frameworks/",
   "游戏根目录，可省略以自动查找": "Game root directory (defaults to auto-detect)",
   "扫描 ZIP 文件和前置依赖": "Scan ZIP archives and dependencies",

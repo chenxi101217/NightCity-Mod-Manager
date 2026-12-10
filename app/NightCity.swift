@@ -11,6 +11,7 @@ private func tr(_ chinese: String, _ english: String) -> String {
     preferredLanguage() == "zh" ? chinese : english
 }
 
+private let appName = "Night City Mod Manager"
 private let accent = Color(red: 0.61, green: 0.94, blue: 0.80)
 private let windowBackground = Color(red: 0.066, green: 0.083, blue: 0.104)
 private let sidebar = Color(red: 0.092, green: 0.111, blue: 0.138)
@@ -463,8 +464,8 @@ struct InstallerView: View {
             .frame(width: 44, height: 44)
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
-                Text("Night City").font(.system(size: 21, weight: .semibold))
-                Text(tr("赛博朋克 2077 Mod 管理器 · 3.0 Beta", "Cyberpunk 2077 Mod Manager · 3.0 Beta")).font(.subheadline).foregroundStyle(.secondary)
+                Text(appName).font(.system(size: 21, weight: .semibold))
+                Text("Cyberpunk 2077 · 3.0 Beta").font(.subheadline).foregroundStyle(.secondary)
             }
             Spacer()
             Picker("Language / 语言", selection: Binding(get: { model.language }, set: { language in
@@ -1117,7 +1118,7 @@ struct InstallerView: View {
 @main
 struct NightCityApp: App {
     var body: some Scene {
-        Window(tr("夜之城 Mod 管理器", "Night City Mod Manager"), id: "installer") {
+        Window(appName, id: "installer") {
             InstallerView()
         }
         .defaultSize(width: 1110, height: 800)

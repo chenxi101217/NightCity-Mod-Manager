@@ -1,6 +1,6 @@
-# 夜之城 Mod 管理器
+# Night City Mod Manager
 
-**在安装前看清每一个将被写入或覆盖的文件。** 在同一个 Mac 应用里选择 Steam 原生版或 CrossOver 瓶内的 Windows 版，核对依赖和文件清单，再备份安装。需要撤销时，可按安装记录还原。
+**在安装 Cyberpunk 2077 Mod 前，看清每一个将被写入或覆盖的文件。** 在同一个 Mac 应用里选择 Steam 原生版或 CrossOver 瓶内的 Windows 版，核对依赖和文件清单，再备份安装。需要撤销时，可按安装记录还原。
 
 [English](README.md) · [发布说明（英文）](docs/RELEASE.md) · [移植工具包（英文）](docs/PORTING.md)
 
@@ -51,4 +51,4 @@ python3 installer/cp2077_mods.py --profile native plan "示例.zip"
 python3 installer/cp2077_mods.py --profile native port analyze "示例.zip"
 ```
 
-打包、测试范围和 GitHub 发布流程见[发布说明](docs/RELEASE.md)。管理器原创代码使用 [MIT 许可证](LICENSE)，内置组件见[第三方声明](licenses/NOTICE.md)。《赛博朋克 2077》属于 CD PROJEKT RED，本项目由社区独立维护。
+打包、测试范围和 GitHub 发布流程见[发布说明](docs/RELEASE.md)。管理器原创代码使用 [MIT 许可证](LICENSE)，内置组件见[第三方声明](licenses/NOTICE.md)。Cyberpunk 2077属于 CD PROJEKT RED，本项目由社区独立维护。

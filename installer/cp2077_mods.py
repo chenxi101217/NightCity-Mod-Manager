@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cyberpunk 2077 mod installer for macOS. Python 3.10+, standard library only.
+"""Night City Mod Manager CLI for Cyberpunk 2077 on macOS.
 
 Detects game versions dynamically and supports extensible Mac ports under port-kit/ports.
 """
@@ -1106,7 +1106,7 @@ def play(root, profile, game_args):
 
 
 def main():
-    cli = argparse.ArgumentParser(description=tr("赛博朋克 2077 Mod 安装器（macOS 通用版）"))
+    cli = argparse.ArgumentParser(description=tr("Night City Mod Manager · Cyberpunk 2077（macOS）"))
     cli.add_argument("--source", type=Path, default=SOURCE, help=tr("包含“mods”和“前置mods”的目录"))
     cli.add_argument("--game", type=Path, help=tr("游戏根目录，可省略以自动查找"))
     cli.add_argument("--profile", choices=("crossover", "native"), default="crossover")
