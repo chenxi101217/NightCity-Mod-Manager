@@ -39,6 +39,10 @@ Game checks, status and previews are read-only. Installation state is shared by 
 
 Choose **Mac ports → Choose mod ZIP → Build Mac package**. The bundled kit is active by default. Open **Advanced options** only to select an external port project.
 
+Loose `.archive` files in a single folder, with optional matching `.archive.xl` sidecars, are organized into `archive/Mac/mod/`. ZIPs containing separate choices need an explicit layout.
+
+In native mode, **Register matching Mac ZIP** pairs the selected Windows release with a trusted publisher’s complete Mac release for the same mod version and game build. Future builds automatically reuse a match from `mac-ports/` in the source folder. The library also recognizes registered standalone plugins bundled inside other mods. Pairing uses install paths, file contents and the game UUID. The publisher supplies compatibility information. The library starts empty and cannot generate a missing implementation from a Windows DLL.
+
 The Mac ports panel compares script declarations in a ZIP with a port's reference files. It can rearrange assets and build a native library when a matching source project is available. Conflicting tweak files stop conversion. A release containing a Windows plugin and its matching signed arm64 dylib can use the supplied Mac plugin. Missing components stop the default build. Advanced options can export incomplete materials under `incomplete/` for maintainers. The library blocks installation of these materials. This release includes **NightCityCheck**, a minimal loader-check project, and supports separately selected trusted port kits. CMake and Xcode Command Line Tools are required for recompilation.
 
 After a game update, check **Updates** for version drift, refresh the loader and required frameworks, then preview compatible mod versions. **Game check → Copy check report** copies the diagnosis locally and abbreviates the home directory. Review other paths before sharing.

@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.0.0-beta.5
+
+- Added a local release library for whole packages and shared plugins, with game-specific content matching.
+- Added loose archive layout detection and final package inspection.
+
 ## 3.0.0-beta.4
 
 - Recognize paired native plugins in mixed-platform releases. Keep incomplete exports behind an explicit advanced action.

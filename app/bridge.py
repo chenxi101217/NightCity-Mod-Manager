@@ -141,7 +141,13 @@ def execute(request, output):
         action = request.get("portAction") or request.get("action")
         if action == "analyze":
             zip_path = Path(request["zip"])
-            code = installer.port_analyze(zip_path)
+            lookup = None
+            if profile == "native" and (source / "mac-ports").is_dir():
+                try:
+                    lookup = installer.find_game(profile, Path(request["game"]) if request.get("game") else None)
+                except RECOVERABLE:
+                    pass
+            code = installer.port_analyze(zip_path, lookup, source, profile)
             return {"ok": True, "port": {"action": "analyze", "code": code, "zip": str(zip_path),
                                          "lines": output.getvalue().splitlines()},
                     "message": tr("接口分析完成")}
@@ -154,10 +160,14 @@ def execute(request, output):
     if command == "port":
         action = request.get("portAction") or request.get("action")
         zip_path = Path(request["zip"])
+        if action == "register":
+            installer.register_port(zip_path, Path(request["macZip"]), source, root, profile)
+            lines = output.getvalue().splitlines()
+            return {"port": {"action": action, "lines": lines}, "message": lines[-1]}
         if action == "package":
             output_dir = Path(request.get("output") or (source / "mods"))
             result_zip, complete = installer.port_package(zip_path, output_dir, root, profile,
-                                                           request.get("exportPartial") is True)
+                                                           request.get("exportPartial") is True, source)
             return {"ok": complete, "port": {"action": "package", "complete": complete, "output": str(result_zip) if result_zip else None,
                                          "lines": output.getvalue().splitlines()},
                     "message": tr("已生成 {p0}" if complete else "仅生成不完整移植包 → {p0}").format(p0=result_zip.name) if result_zip else tr("转换未完成，未生成安装包。")}

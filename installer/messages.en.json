@@ -181,5 +181,20 @@
   "插件 {name} 缺少移植源码。打包时将检查原始 ZIP 是否自带配套的 Mac 插件。": "No port source for {name}. Packaging will check for a paired Mac plugin in the original ZIP.",
   "缺少 {name} 的可用 Mac 插件。请选择该 Mod 对应版本的 Mac 发行包，或使用包含其移植源码的工具包。": "Missing a usable Mac plugin for {name}. Choose the Mac release matching this mod version or a kit with its port source.",
   "转换未完成，未生成安装包。": "Conversion incomplete. No installation package was created.",
-  "允许导出未完成的移植材料": "Allow exporting incomplete port materials"
+  "允许导出未完成的移植材料": "Allow exporting incomplete port materials",
+  "请先选择 Steam Mac 原生版。": "Select the native Steam Mac edition first.",
+  "原始包中没有可配对的 RED4ext DLL。": "The original ZIP has no RED4ext DLL to pair.",
+  "Mac 包缺少对应插件：{names}": "The Mac release is missing matching plugins: {names}",
+  "登记需要完整的 Mac 发行包。": "Registration requires a complete Mac release.",
+  "Mac 插件未通过架构、签名或入口检查：{path}": "Mac plugin failed architecture, signature or export checks: {path}",
+  "此版本已有不同的移植记录：{path}": "A different pairing already exists for this version: {path}",
+  "配套 Mac 发行包已登记，之后会自动匹配。": "Mac release registered for automatic matching.",
+  "移植库文件的 SHA-256 已变化：{path}": "Port library checksum changed: {path}",
+  "已匹配完整 Mac 发行包 → {path}": "Matched complete Mac release → {path}",
+  "已从移植库匹配插件：{name}": "Matched plugin from the port library: {name}",
+  "登记配套 Mac ZIP": "Register matching Mac ZIP",
+  "已整理独立资源文件到 archive/Mac/mod。": "Organized loose archives into archive/Mac/mod.",
+  "此包包含仅适用于 Windows 的插件目录。": "This package includes a Windows-only plugin directory.",
+  "已登记完整 Mac 发行包，生成时会校验并复用。": "A full Mac release is registered. Building will verify and reuse it.",
+  "移植库中找到相同的插件内容：{name}": "Matching plugin contents found in the port library: {name}"
 }

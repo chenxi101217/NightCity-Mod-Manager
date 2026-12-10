@@ -132,6 +132,7 @@ struct Request: Encodable {
     var expected: [Change]? = nil
     var transaction: String? = nil
     var portKit: String? = nil
+    var macZip: String? = nil
     var exportPartial = false
     var portAction: String? = nil
     var zip: String? = nil
@@ -323,6 +324,17 @@ final class Model: ObservableObject {
         var input = request("port")
         input.portAction = "analyze"
         input.zip = zip
+        portReply = await perform(input)
+        busy = nil
+    }
+
+    func registerPort(_ macZip: String) async {
+        guard busy == nil, let zip = portZip else { return }
+        busy = tr("正在核对配套发行包", "Checking the paired release")
+        var input = request("port")
+        input.portAction = "register"
+        input.zip = zip
+        input.macZip = macZip
         portReply = await perform(input)
         busy = nil
     }
@@ -862,6 +874,14 @@ struct InstallerView: View {
                 }
             }
             HStack {
+                if model.profile == .native {
+                    Button(tr("登记配套 Mac ZIP…", "Register matching Mac ZIP…")) {
+                        let picker = NSOpenPanel()
+                        picker.allowedContentTypes = [.zip]
+                        picker.message = tr("选择可信发布者为同一 Mod 版本和当前游戏构建提供的完整 Mac ZIP。登记后会自动复用。", "Choose a trusted publisher’s complete Mac ZIP for the same mod version and current game build. This pairing will be reused automatically.")
+                        if picker.runModal() == .OK, let path = picker.url?.path { Task { await model.registerPort(path) } }
+                    }.disabled(model.busy != nil || model.portZip == nil)
+                }
                 Button(tr("分析接口差异", "Compare interfaces")) { Task { await model.analyzePort() } }
                     .disabled(model.busy != nil || model.portZip == nil)
                 Button(tr("生成 Mac 版安装包", "Build Mac package")) { Task { await model.packagePort() } }

@@ -120,7 +120,7 @@ def payload_path(parts):
 PARTIAL_MARKER = "NIGHTCITY-INCOMPLETE.txt"
 
 
-def inspect(path):
+def inspect(path, *, identify_frameworks=True):
     package = Package(path)
     with ZipFile(path) as archive:
         files = archive.infolist()
@@ -173,7 +173,7 @@ def inspect(path):
                 package.needs.add("cet")
             if key.startswith("red4ext/plugins/") and suffix in (".dll", ".dylib"):
                 package.needs.add("red4ext")
-    for framework, (markers, deps) in FRAMEWORKS.items():
+    for framework, (markers, deps) in (FRAMEWORKS.items() if identify_frameworks else ()):
         if all(folded(marker) in names for marker in markers):
             if package.framework:
                 raise ModError(tr("{p0} 混装了多个前置，请使用各自的发行包").format(p0=path.name))
@@ -1064,7 +1064,11 @@ def diff_surface(current, reference):
     return level, added, removed, changed
 
 
-def port_analyze(zip_path):
+def port_analyze(zip_path, root=None, source=None, profile="native"):
+    matches = library_matches(zip_path, source, root, profile) if root else {}
+    if "" in matches:
+        print(tr("已登记完整 Mac 发行包，生成时会校验并复用。"))
+        return 0
     kit = port_kit()
     ports = find_ports(kit)
     plugin_dirs = zip_plugin_dirs(zip_path)
@@ -1077,6 +1081,9 @@ def port_analyze(zip_path):
         return 0
     overall = 0
     for name in sorted(plugin_dirs):
+        if folded(name) in matches:
+            print(tr("移植库中找到相同的插件内容：{name}").format(name=name))
+            continue
         port = ports.get(name.casefold())
         if port is None:
             print(tr("插件 {name} 缺少移植源码。打包时将检查原始 ZIP 是否自带配套的 Mac 插件。").format(name=name))
@@ -1150,19 +1157,154 @@ def supplied_mac_plugin(folder, removed):
     native = next((p for p in folder.iterdir() if folded(p.name) == folded(windows.stem + ".dylib")), None)
     if native is None or not native.is_file():
         return None
+    return native if valid_mac_plugin(native) else None
+
+
+def valid_mac_plugin(native):
     # Inspect the arm64 slice and its RED4ext entry points without loading mod code.
     header = subprocess.run(["/usr/bin/otool", "-arch", "arm64", "-hv", str(native)], capture_output=True, text=True)
     exports = subprocess.run(["/usr/bin/nm", "-arch", "arm64", "-gUj", str(native)], capture_output=True, text=True)
     signature = subprocess.run(["/usr/bin/codesign", "--verify", "--strict", str(native)], capture_output=True)
     if (header.returncode or "DYLIB" not in header.stdout.split() or exports.returncode or signature.returncode
             or not {"_Query", "_Main", "_Supports"} <= set(exports.stdout.splitlines())):
-        return None
-    return native
+        return False
+    return True
 
 
-def port_package(zip_path, output_dir, root, profile, export_partial=False):
+def content_key(archive, members):
+    """Fingerprint install paths and bytes, independently of compression and ZIP order."""
+    result = hashlib.sha256()
+    for info, path in sorted(members, key=lambda row: folded(row[1])):
+        with archive.open(info) as reader:
+            checksum = hashlib.sha256()
+            for chunk in iter(lambda: reader.read(1024 * 1024), b""):
+                checksum.update(chunk)
+        result.update(folded(path).encode("utf-8") + b"\0" + checksum.digest())
+    return result.hexdigest()
+
+
+def register_port(windows, mac, source, root, profile):
+    if profile != "native":
+        raise ModError(tr("请先选择 Steam Mac 原生版。"))
+    _, game = check_game(root, profile)
+    original = inspect(windows, identify_frameworks=False)
+    if original.errors:
+        raise ModError("\n".join(original.errors))
+    with ZipFile(windows) as archive:
+        key = content_key(archive, original.members)
+    required = {folded(path[:-4] + ".dylib") for _, path in original.members
+                if folded(path).startswith("red4ext/plugins/") and path.lower().endswith(".dll")}
+    if not required:
+        raise ModError(tr("原始包中没有可配对的 RED4ext DLL。"))
+    library = source / "mac-ports" / game["uuid"]
+    library.mkdir(parents=True, exist_ok=True)
+    entry = library / key
+    with tempfile.TemporaryDirectory(dir=library) as temp:
+        staged = Path(temp) / "entry"
+        staged.mkdir()
+        copy = staged / "mac.zip"
+        shutil.copyfile(mac, copy)
+        package = inspect(copy)
+        if package.errors:
+            raise ModError("\n".join(package.errors))
+        with ZipFile(copy) as archive:
+            native_paths = {folded(path) for _, path in package.members}
+            if not required <= native_paths:
+                raise ModError(tr("Mac 包缺少对应插件：{names}").format(names=", ".join(sorted(required - native_paths))))
+            for info, path in package.members:
+                lower = folded(path)
+                if Path(lower).suffix in WINDOWS_ONLY or lower.startswith("bin/x64/plugins/"):
+                    raise ModError(tr("登记需要完整的 Mac 发行包。"))
+                if lower in required:
+                    native = Path(temp) / "check.dylib"
+                    with archive.open(info) as reader, native.open("wb") as writer:
+                        shutil.copyfileobj(reader, writer)
+                    if not valid_mac_plugin(native):
+                        raise ModError(tr("Mac 插件未通过架构、签名或入口检查：{path}").format(path=path))
+        plugin_root = next(iter(required)).rsplit("/", 1)[0] + "/"
+        if all(folded(path).startswith(plugin_root) for _, path in package.members + original.members):
+            (staged / "standalone").touch()
+        checksum = digest(copy)
+        (staged / "sha256").write_text(checksum, encoding="ascii")
+        try:
+            staged.rename(entry)
+        except OSError:
+            if not entry.is_dir() or (entry / "sha256").read_text().strip() != checksum or digest(entry / "mac.zip") != checksum:
+                raise ModError(tr("此版本已有不同的移植记录：{path}").format(path=entry))
+    print(tr("配套 Mac 发行包已登记，之后会自动匹配。"))
+
+
+def library_matches(windows, source, root, profile):
+    """Prefer a whole-release match. Reuse standalone plugin releases inside other mods."""
+    if profile != "native" or source is None or not (source / "mac-ports").is_dir():
+        return {}
+    uuid = native_game_info(root).get("uuid")
+    if not uuid or not (library := source / "mac-ports" / uuid).is_dir():
+        return {}
+    package = inspect(windows, identify_frameworks=False)
+    if package.errors:
+        return {}
+    with ZipFile(windows) as archive:
+        whole = library / content_key(archive, package.members)
+        if whole.is_dir():
+            return {"": whole}
+        groups = {}
+        for member, path in package.members:
+            parts = path.split("/")
+            if len(parts) >= 4 and parts[:2] == ["red4ext", "plugins"]:
+                groups.setdefault(folded(parts[2]), []).append((member, path))
+        matches = {}
+        for name, members in groups.items():
+            if not any(path.lower().endswith(".dll") for _, path in members):
+                continue
+            entry = library / content_key(archive, members)
+            if (entry / "standalone").is_file():
+                matches[name] = entry
+        return matches
+
+
+def library_copy(entry, dest):
+    shutil.copyfile(entry / "mac.zip", dest)
+    if digest(dest) != (entry / "sha256").read_text(encoding="ascii").strip():
+        raise ModError(tr("移植库文件的 SHA-256 已变化：{path}").format(path=entry))
+
+
+def organize_loose_archives(stage):
+    """Only infer a layout for one flat set of archives and its matching XL sidecars."""
+    assets = [p for p in stage.rglob("*") if p.is_file()
+              and not re.match(r"^(readme|license|changelog|credits|notice)(\.|$)", p.name, re.I)]
+    if not assets or len({p.parent for p in assets}) != 1:
+        return
+    parent = assets[0].parent.relative_to(stage).parts
+    if len(parent) > 1 or (parent and folded(parent[0]) in {folded(layout[0]) for layout in LAYOUTS}):
+        return
+    if any(payload_path(list(p.relative_to(stage).parts)) is not None for p in assets):
+        return
+    archives = {folded(p.name) for p in assets if p.suffix.lower() == ".archive"}
+    if not archives or any(folded(p.name) not in archives and
+                           not (p.suffix.lower() == ".xl" and folded(p.stem) in archives) for p in assets):
+        return
+    target = stage / "archive/Mac/mod"
+    target.mkdir(parents=True, exist_ok=True)
+    for asset in assets:
+        asset.rename(target / asset.name)
+    print(tr("已整理独立资源文件到 archive/Mac/mod。"))
+
+
+def port_package(zip_path, output_dir, root, profile, export_partial=False, source=None):
     """Repackage a ZIP for Mac, rebuilding dylibs when matching projects are available.
     Return the generated ZIP path and its completeness status."""
+    matches = library_matches(zip_path, source, root, profile)
+    if "" in matches:
+        output_dir = Path(output_dir)
+        output_dir.mkdir(parents=True, exist_ok=True)
+        output = output_dir / (Path(zip_path).stem + tr(" Mac 原生版 (自动转换).zip"))
+        with tempfile.TemporaryDirectory(dir=output_dir) as temp:
+            checked = Path(temp) / "verified.zip"
+            library_copy(matches[""], checked)
+            checked.replace(output)
+        print(tr("已匹配完整 Mac 发行包 → {path}").format(path=output))
+        return output, True
     kit = port_kit()
     ports = find_ports(kit)
     plugin_dirs = zip_plugin_dirs(zip_path)
@@ -1171,8 +1313,26 @@ def port_package(zip_path, output_dir, root, profile, export_partial=False):
         removed_plugins = {}
         staging = Path(temp) / "contents"
         staging.mkdir()
+        reused = set()
+        for name, entry in matches.items():
+            checked = Path(temp) / "verified.zip"
+            library_copy(entry, checked)
+            replacement = inspect(checked)
+            prefix = f"red4ext/plugins/{name}/"
+            if replacement.errors or not all(folded(path).startswith(prefix) for _, path in replacement.members):
+                continue  # Releases with shared files require a whole-package match.
+            with ZipFile(checked) as native:
+                for info, path in replacement.members:
+                    target = staging / path
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    with native.open(info) as reader, target.open("xb") as writer:
+                        shutil.copyfileobj(reader, writer)
+            reused.add(name)
+            print(tr("已从移植库匹配插件：{name}").format(name=name))
         with ZipFile(zip_path) as archive:
             for member, parts in port_members(archive):
+                if len(parts) >= 4 and parts[:2] == ["red4ext", "plugins"] and folded(parts[2]) in reused:
+                    continue
                 if folded(parts[-1]) == folded(PARTIAL_MARKER):
                     partial = True
                     print(tr("请重新选择作者发布的原始 ZIP。不完整包已缺少原始组件。"))
@@ -1188,10 +1348,13 @@ def port_package(zip_path, output_dir, root, profile, export_partial=False):
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 with archive.open(member) as reader, destination.open("xb") as writer:
                     shutil.copyfileobj(reader, writer)
+        organize_loose_archives(staging)
         plugins_root = staging / "red4ext/plugins"
         moved_files = []
         if plugins_root.is_dir():
             for folder in sorted(p for p in plugins_root.iterdir() if p.is_dir()):
+                if folded(folder.name) in reused:
+                    continue
                 tweaks = next((p for p in folder.iterdir() if p.is_dir() and folded(p.name) == "tweaks"), None)
                 if tweaks:
                     target = staging / "r6/tweaks" / folder.name
@@ -1210,6 +1373,8 @@ def port_package(zip_path, output_dir, root, profile, export_partial=False):
         for file in moved_files:
             print(tr("  迁移 tweaks → {p0}").format(p0=file))
         for name in sorted(plugin_dirs):
+            if folded(name) in reused:
+                continue
             port = ports.get(name.casefold())
             removed = removed_plugins.get(folded(name), [])
             if supplied_mac_plugin(plugins_root / name, removed):
@@ -1260,6 +1425,12 @@ def port_package(zip_path, output_dir, root, profile, export_partial=False):
             completed = Path(out) / "package.zip"
             subprocess.run(["/usr/bin/ditto", "-c", "-k", "--norsrc", str(staging), str(completed)],
                            check=True, capture_output=True, text=True)
+            if not partial:
+                candidate = inspect(completed)
+                if candidate.errors:
+                    raise ModError("\n".join(candidate.errors))
+                if any(folded(rel).startswith("bin/x64/plugins/") for _, rel in candidate.members):
+                    raise ModError(tr("此包包含仅适用于 Windows 的插件目录。"))
             completed.replace(output_zip)
     print(tr("仅生成不完整移植包 → {p0}" if partial else "已生成 Mac 版安装包 → {p0}").format(p0=output_zip))
     return output_zip, not partial
@@ -1325,6 +1496,9 @@ def main():
     port_actions = port.add_subparsers(dest="port_action", required=True)
     port_actions.add_parser("analyze", help=tr("分析新版 Mod 的原生接口差异")).add_argument(
         "zip_path", type=Path)
+    register = port_actions.add_parser("register", help=tr("登记配套 Mac ZIP"))
+    register.add_argument("zip_path", type=Path)
+    register.add_argument("mac_zip", type=Path)
     package = port_actions.add_parser("package", help=tr("机械重打包生成 Mac 版 ZIP（可自动重建 dylib）"))
     package.add_argument("zip_path", type=Path)
     package.add_argument("--export-partial", action="store_true", help=tr("允许导出未完成的移植材料"))
@@ -1346,7 +1520,13 @@ def main():
                 print(tr("{p0} → {p1} 文件，{p2}").format(p0=path.name, p1=len(package.members), p2=reasons))
             return 0
         if args.command == "port" and args.port_action == "analyze":
-            return port_analyze(args.zip_path)
+            lookup = None
+            if args.profile == "native" and (args.source / "mac-ports").is_dir():
+                try:
+                    lookup = find_game(args.profile, args.game)
+                except (ModError, OSError):
+                    pass
+            return port_analyze(args.zip_path, lookup, args.source, args.profile)
         root = find_game(args.profile, args.game)
         if args.command == "setup-native":
             setup_native(root, args.source, args.profile)
@@ -1359,6 +1539,9 @@ def main():
             reset(root)
             return 0
         if args.command == "port":
+            if args.port_action == "register":
+                register_port(args.zip_path, args.mac_zip, args.source, root, args.profile)
+                return 0
             if args.port_action == "build":
                 ports = find_ports(port_kit())
                 plugin = args.plugin
@@ -1372,7 +1555,7 @@ def main():
                     raise ModError(tr("port-kit/ports 中没有 {p0} 的移植项目").format(p0=plugin))
                 port_build(root, args.profile, port)
                 return 0
-            _, complete = port_package(args.zip_path, args.output or args.source / "mods", root, args.profile, args.export_partial)
+            _, complete = port_package(args.zip_path, args.output or args.source / "mods", root, args.profile, args.export_partial, args.source)
             return 0 if complete else 1
         if args.command == "rollback":
             rollback(root, args.id)

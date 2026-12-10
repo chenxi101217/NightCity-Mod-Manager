@@ -221,6 +221,80 @@ class InstallerTest(unittest.TestCase):
         self.assertEqual(binary.read_bytes(), original)
         self.assertFalse((self.game / mods.STATE).exists())
 
+    def test_loose_archive_and_invalid_resource(self):
+        source = self.source / "Metro.zip"
+        options = dict(portAction="package", zip=str(source))
+        with ZipFile(source, "w") as archive:
+            archive.writestr("Metro-v2/metro.archive", b"RDARfixture")
+            archive.writestr("Metro-v2/metro.archive.xl", b"fixture")
+        result = self.call("port", **options)
+        self.assertTrue(result["ok"], result)
+        with ZipFile(result["port"]["output"]) as archive:
+            self.assertEqual(archive.read("archive/Mac/mod/metro.archive"), b"RDARfixture")
+            self.assertEqual(archive.read("archive/Mac/mod/metro.archive.xl"), b"fixture")
+        with ZipFile(source, "w") as archive:
+            archive.writestr("metro.archive", b"invalid")
+        self.assertFalse(self.call("port", **options)["ok"])
+
+    @unittest.skipUnless(os.getenv("NIGHTCITY_FRAMEWORK_ZIPS"), "requires native framework fixtures")
+    def test_release_library_reuses_two_standalone_plugins(self):
+        from struct import pack
+        from uuid import UUID
+        binary = self.game / mods.MAC_EXE
+        binary.parent.mkdir(parents=True)
+        header = pack("<8I", 0xfeedfacf, 0x100000c, 0, 2, 1, 24, 0, 0) + pack("<2I", 0x1b, 24)
+        binary.write_bytes(header + UUID(mods.NATIVE_GAME_UUID).bytes)
+        upstream = Path(os.environ["NIGHTCITY_FRAMEWORK_ZIPS"]) / "RED4ext-macOS-arm64-0.3.0.zip"
+        def make_zip(name, contents):
+            path = self.source / name
+            with ZipFile(path, "w") as archive:
+                for filename, data in contents.items():
+                    archive.writestr(filename, data)
+            return path
+        def action(verb, archive, **options):
+            return self.call("port", profile="native", zip=str(archive), portAction=verb, **options)
+        combined = {}
+        expected = {}
+        with ZipFile(upstream) as release:
+            for name in ("ArchiveXL", "TweakXL"):
+                folder = "red4ext/plugins/" + name + "/"
+                dll, dylib = folder + name + ".dll", folder + name + ".dylib"
+                win = {dll: b"windows test fixture", folder + "settings.json": b"v1"}
+                mac = {dylib: release.read("RED4ext-macOS-arm64-0.3.0/" + dylib),
+                       folder + "settings.json": b"mac-v1"}
+                original = make_zip(name + "-windows.zip", win)
+                counterpart = make_zip(name + "-mac.zip", mac)
+                wrong = make_zip("Wrong.zip", {"red4ext/plugins/Other/Other.dylib": mac[dylib]})
+                self.assertFalse(action("register", original, macZip=str(wrong))["ok"])
+                invalid = make_zip("Invalid.zip", {dylib: b"invalid dylib"})
+                self.assertFalse(action("register", original, macZip=str(invalid))["ok"])
+                registered = action("register", original, macZip=str(counterpart))
+                self.assertTrue(registered["ok"], registered)
+                self.assertTrue(action("register", original, macZip=str(counterpart))["ok"])
+                whole = action("package", original)
+                self.assertTrue(whole["ok"], whole)
+                self.assertEqual(Path(whole["port"]["output"]).read_bytes(), counterpart.read_bytes())
+                combined.update(win)
+                expected.update(mac)
+        combined["archive/pc/mod/museum.archive"] = b"RDARunchanged"
+        collection = make_zip("Museum.zip", {"Museum-1.0/" + p: v for p, v in combined.items()})
+        result = action("package", collection)
+        self.assertTrue(result["ok"], result)
+        with ZipFile(result["port"]["output"]) as archive:
+            for path, data in expected.items():
+                self.assertEqual(archive.read(path), data)
+            self.assertEqual(archive.read("archive/pc/mod/museum.archive"), b"RDARunchanged")
+            self.assertFalse(any(p.endswith(".dll") for p in archive.namelist()))
+        for path in ("red4ext/plugins/TweakXL/TweakXL.dll", "red4ext/plugins/ArchiveXL/settings.json"):
+            changed = make_zip("Updated.zip", {**combined, path: b"different"})
+            self.assertFalse(action("package", changed)["ok"])
+        binary.write_bytes(header + UUID(int=1).bytes)
+        self.assertFalse(action("package", collection)["ok"])
+        binary.write_bytes(header + UUID(mods.NATIVE_GAME_UUID).bytes)
+        entry = next((self.source / "mac-ports").rglob("mac.zip"))
+        entry.write_bytes(b"changed")
+        self.assertIn("checksum", action("package", collection)["message"])
+
     def test_framework_folder_aliases(self):
         for folder in ("前置mods", "frameworks"):
             path = self.source / folder / (folder + ".ZIP")
