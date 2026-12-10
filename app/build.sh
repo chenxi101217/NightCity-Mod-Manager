@@ -61,10 +61,10 @@ codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"
 /usr/bin/python3 "$proj/scripts/verify_bundle.py" "$app"
 mkdir -p "$proj/dist"
-ditto -c -k --keepParent --norsrc "$app" "$work/NightCity-Mod-Manager-3.0.0-beta.1-arm64.zip"
-mv "$work/NightCity-Mod-Manager-3.0.0-beta.1-arm64.zip" "$proj/dist/"
+ditto -c -k --keepParent --norsrc "$app" "$work/NightCity-Mod-Manager-3.0.0-beta.2-arm64.zip"
+mv "$work/NightCity-Mod-Manager-3.0.0-beta.2-arm64.zip" "$proj/dist/"
 mkdir -p "$proj/dist/Night City Mod Manager.app"
 rsync -a --delete "$app/" "$proj/dist/Night City Mod Manager.app/"
 codesign --verify --deep --strict "$proj/dist/Night City Mod Manager.app"
-(cd "$proj/dist" && shasum -a 256 NightCity-Mod-Manager-3.0.0-beta.1-arm64.zip > SHA256SUMS)
+(cd "$proj/dist" && shasum -a 256 NightCity-Mod-Manager-3.0.0-beta.2-arm64.zip > SHA256SUMS)
 echo "Built $proj/dist"

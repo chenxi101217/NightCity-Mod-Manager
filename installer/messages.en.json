@@ -160,5 +160,20 @@
   "游戏目录须位于 CrossOver 瓶子的 drive_c 下才能使用 play": "Select a game under drive_c inside a CrossOver bottle.",
   "发现不完整的前置 {framework}，请用 doctor 查看缺的文件": "Incomplete framework: {framework}. Run doctor to see missing files.",
   "缺少 CMake。请安装 CMake 和 Xcode 命令行工具。": "CMake is missing. Install CMake and Xcode Command Line Tools.",
-  "移植工具包需要 ports 和 sdk/include 目录。": "Select a port kit containing ports/ and sdk/include/."
+  "移植工具包需要 ports 和 sdk/include 目录。": "Select a port kit containing ports/ and sdk/include/.",
+  "此包仅供移植使用，无法安装。": "This incomplete port cannot be installed.",
+  "迁移冲突，两份文件内容不同：{path}": "Tweak files differ at the same destination: {path}",
+  "仅生成不完整移植包 → {p0}": "Incomplete port saved for inspection only → {p0}",
+  "首次配置仅适用于 Steam Mac 原生版。": "First-time Mac setup requires the native Steam edition.",
+  "首次配置支持 Steam Mac 2.5.0，当前游戏 UUID 不匹配。": "First-time setup supports Steam Mac 2.5.0. The game executable UUID does not match.",
+  "无法下载 {name}。可将发行 ZIP 放入来源目录的 native-setup 文件夹后重试。": "Download failed for {name}. Place the release ZIP in native-setup/ inside the source folder and retry.",
+  "前置包 SHA-256 不匹配：{name}": "Framework ZIP checksum mismatch: {name}",
+  "前置配置未完成：{detail}": "Framework setup did not finish: {detail}",
+  "Mac 前置已就绪。请预览要安装的 Mod。": "Mac frameworks are ready. Preview the mods you want to install.",
+  "已有不同的前置文件，请先核对：{path}": "An existing framework file differs. Review it before continuing: {path}",
+  "首次配置 Steam Mac 前置": "Set up frameworks on a fresh Steam Mac installation",
+  "缺少 Mac 前置 {p0} → {p1}。请在游戏版本下选择「首次配置 Mac 前置」，完成后重新预览。": "Missing native requirement {p0} → {p1}. Choose Set up Mac frameworks under Game edition, then preview again.",
+  "找到 Windows 组件，需移植后才能在 Mac 上使用。": "Windows components found. A native port is required.",
+  "检测到现有 Mac 插件，保留原文件：{name}": "Keeping the supplied Mac plugin: {name}",
+  "  新接口尚未实现。可导出移植包；补全源码后再生成可安装版本。": "  Added interfaces are not implemented. Update the port source to build an installable release."
 }

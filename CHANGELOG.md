@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.0.0-beta.2
+
+- Added reversible first-time Mac framework setup for the supported Steam build, with verified online and offline packages.
+- Fixed port conversion for wrapped folders, conflicting tweaks and builds with missing native components.
+
 ## 3.0.0-beta.1
 
 See the [release notes](docs/RELEASE.md).

@@ -14,6 +14,6 @@ python3 installer/cp2077_mods.py --profile native port build NightCityCheck
 python3 installer/cp2077_mods.py --profile native port package Update.zip --output Converted
 ```
 
-Analysis compares declarations. Packaging strips Windows binaries, moves plugin tweaks and tries a signed native build when a matching project exists. The installed RED4ext checker verifies the generated dylib. Review the report before installing a package. An unknown plugin or breaking interface change can produce a ZIP without its required library.
+Analysis compares declarations. Packaging strips Windows binaries, moves plugin tweaks and tries a signed native build when a matching project exists. The installed RED4ext checker verifies the generated dylib. Review the report before installing a package. Wrapped game layouts are supported. Identical colliding tweak files are deduplicated. Different files at the same target stop packaging. Missing builds or incomplete interface coverage produce a marked ZIP in the incomplete/ subfolder for port maintainers. The library blocks installation of these ZIPs, even if renamed. The CLI returns status 1 for a partial result.
 
 NightCityCheck is a minimal loader-check example. See its [manifest](../port-kit/ports/nightcitycheck/manifest.json) and [source](../port-kit/ports/nightcitycheck/source/Check.cpp). It registers metadata and has no gameplay effect.

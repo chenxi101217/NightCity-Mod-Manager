@@ -39,7 +39,11 @@ def catalog(source, imported, root=None, profile="crossover"):
         try:
             package = installer.inspect(path)
             errors = package.errors
-            needs = sorted(package.needs)
+            needs = set(package.needs)
+            if profile == "native" and any(rel.lower().startswith(("archive/pc/mod/", "archive/mac/mod/"))
+                                           for _, rel in package.members):
+                needs.add("archivexl")
+            needs = sorted(needs)
             framework = package.framework
             title = path.stem
             if errors:
@@ -141,16 +145,20 @@ def execute(request, output):
                                          "lines": output.getvalue().splitlines()},
                     "message": tr("接口分析完成")}
     root = installer.find_game(profile, Path(request["game"]) if request.get("game") else None)
+    if command == "setup-native":
+        installer.setup_native(root, source, profile)
+        return {"message": output.getvalue().strip().splitlines()[-1], "report": version_report(root, profile),
+                "history": history(root)}
     report = version_report(root, profile)
     if command == "port":
         action = request.get("portAction") or request.get("action")
         zip_path = Path(request["zip"])
         if action == "package":
             output_dir = Path(request.get("output") or (source / "mods"))
-            result_zip = installer.port_package(zip_path, output_dir, root, profile)
-            return {"ok": True, "port": {"action": "package", "output": str(result_zip),
+            result_zip, complete = installer.port_package(zip_path, output_dir, root, profile)
+            return {"ok": complete, "port": {"action": "package", "complete": complete, "output": str(result_zip),
                                          "lines": output.getvalue().splitlines()},
-                    "message": tr("已生成 {p0}").format(p0=Path(result_zip).name)}
+                    "message": tr("已生成 {p0}" if complete else "仅生成不完整移植包 → {p0}").format(p0=Path(result_zip).name)}
         if action == "build":
             ports = installer.find_ports(installer.port_kit())
             name = request.get("plugin") or (next(iter(ports)) if len(ports) == 1 else "")

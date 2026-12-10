@@ -14,6 +14,14 @@
 4. Select packages and choose **Preview install**. Review missing dependencies, install order and the replacement list. **Replacements only** filters the view. Installing applies the entire plan. Quit the game before confirming.
 5. Sign in to Steam and use **Launch game**. Use **History** to roll back one installation or all recorded installations, newest first. If a file has since changed, rollback stops and identifies it. Keep the game folder’s `.cp2077-mod-installer/` directory with its backups.
 
+## Installing the first mod on a clean game
+
+**Steam Mac 2.5.0 on Apple Silicon.** Quit the game, select the native edition and choose **Set up Mac frameworks** under Game edition. The manager verifies the executable UUID and the SHA-256 of both upstream ZIPs. It prepares the publisher's setup on a copy of the executable, then installs the signed executable and frameworks in one recoverable transaction. Even plain archives need ArchiveXL with this loader. Select a mod and preview it after setup. Roll back the mods before rolling back framework setup.
+
+For offline setup, put the exact assets [redscript-v0.5.32-macos.zip](https://github.com/jac3km4/redscript/releases/tag/v0.5.32) and [RED4ext-macOS-arm64-0.3.0.zip](https://github.com/codeman101/RED4ext-macos/releases/tag/v0.3.0) in `native-setup/` inside the chosen source folder. Setup preserves existing differing framework files and reports the conflict. Other game builds need matching upstream frameworks. The CLI equivalent is `--profile native setup-native`.
+
+**CrossOver.** For an archive-only mod, select the ZIP and preview. For a script or framework-dependent mod, put the Windows framework ZIPs listed by the author in `frameworks/` inside the source folder, then preview the mod. Missing requirements block installation. Review the dependency order and install the plan together.
+
 ## Supported workflows
 
 | Workflow | Steam Mac | CrossOver |
@@ -27,7 +35,7 @@ Game checks, status and previews are read-only. Installation state is shared by 
 
 ## Porting and updates
 
-The Mac ports panel compares script declarations in a ZIP with a port's reference files. It can rearrange assets and build a native library when a matching source project is available. Review the build report for omitted libraries. This release includes **NightCityCheck**, a minimal loader-check project, and supports separately selected trusted port kits. CMake and Xcode Command Line Tools are required for recompilation.
+The Mac ports panel compares script declarations in a ZIP with a port's reference files. It can rearrange assets and build a native library when a matching source project is available. Conflicting tweak files stop conversion. Incomplete ports are saved under `incomplete/` for maintainers and cannot be installed through the library. This release includes **NightCityCheck**, a minimal loader-check project, and supports separately selected trusted port kits. CMake and Xcode Command Line Tools are required for recompilation.
 
 After a game update, check **Updates** for version drift, refresh the loader and required frameworks, then preview compatible mod versions. **Game check → Copy check report** copies the diagnosis locally and abbreviates the home directory. Review other paths before sharing.
 

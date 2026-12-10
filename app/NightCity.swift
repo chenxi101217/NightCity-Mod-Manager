@@ -43,6 +43,7 @@ enum Detail: String, CaseIterable, Identifiable {
 }
 
 struct PortReport: Decodable {
+    var complete: Bool? = nil
     let action: String?
     let code: Int?
     let zip: String?
@@ -205,6 +206,7 @@ final class Model: ObservableObject {
     @Published var showRequirements = false
     @Published var showFrameworkPackages = false
     @Published var confirmInstall = false
+    @Published var confirmSetup = false
     @Published var confirmPlay = false
     @Published var confirmReset = false
     @Published var pendingRollback: Record? = nil
@@ -286,6 +288,16 @@ final class Model: ObservableObject {
         if let report = answer.report { doctor?.report = report }
         records = answer.history ?? records
         busy = nil
+    }
+
+    func setupNative() async {
+        guard busy == nil else { return }
+        resetPreview()
+        busy = tr("正在校验并配置 Mac 前置", "Verifying and installing Mac frameworks")
+        let answer = await perform(request("setup-native"))
+        busy = nil
+        if answer.ok { await checkGame() }
+        feedback = answer
     }
 
     func resetAll() async {
@@ -426,6 +438,12 @@ struct InstallerView: View {
                  ? tr("将写入 \(model.activeChanges.count) 个文件。请先关闭游戏和 Vortex。", "This will write \(model.activeChanges.count) files. Quit the game and Vortex first.")
                  : tr("将写入 \(model.activeChanges.count) 个文件，其中 \(count) 个已有文件会先备份再替换。请先关闭游戏和 Vortex。", "This will write \(model.activeChanges.count) files, including \(count) existing files that will be backed up before replacement. Quit the game and Vortex first."))
         }
+        .alert(tr("首次配置 Mac 前置？", "Set up Mac frameworks?"), isPresented: $model.confirmSetup) {
+            Button(tr("取消", "Cancel"), role: .cancel) {}
+            Button(tr("配置前置", "Set up frameworks")) { Task { await model.setupNative() } }
+        } message: {
+            Text(tr("请先退出游戏。管理器会从 GitHub 获取并校验 redscript 和 RED4ext（含 ArchiveXL、TweakXL、Codeware），备份并重新签名游戏程序。可在安装记录中回退。", "Quit the game first. The manager downloads and verifies redscript and RED4ext, including ArchiveXL, TweakXL and Codeware. It backs up and re-signs the game executable. You can undo setup in History."))
+        }
         .alert(tr("启动游戏？", "Launch the game?"), isPresented: $model.confirmPlay) {
             Button(tr("取消", "Cancel"), role: .cancel) {}
             Button(tr("启动", "Launch")) { Task { await model.play() } }
@@ -530,7 +548,9 @@ struct InstallerView: View {
                         }
                     }
                     if model.profile == .native {
-                        Link(tr("配置 Mac 原生前置", "Set up native Mac frameworks"),
+                        Button(tr("首次配置 Mac 前置", "Set up Mac frameworks")) { model.confirmSetup = true }
+                            .disabled(model.busy != nil)
+                        Link(tr("前置安装说明", "Framework installation guide"),
                              destination: URL(string: "https://github.com/codeman101/RED4ext-macos/blob/main/docs/INSTALL_MACOS.md")!)
                     }
                 }
@@ -876,8 +896,8 @@ struct InstallerView: View {
                     }
                 }
                 if let output = result.output {
-                    Label(tr("已生成：\(output)", "Created \(output)"), systemImage: "shippingbox")
-                        .font(.subheadline).foregroundStyle(accent).textSelection(.enabled)
+                    Label(result.complete == false ? tr("不完整移植包，无法安装：\(output)", "Incomplete port, installation blocked: \(output)") : tr("已生成：\(output)", "Created \(output)"), systemImage: result.complete == false ? "exclamationmark.triangle" : "shippingbox")
+                        .font(.subheadline).foregroundStyle(result.complete == false ? Color.orange : accent).textSelection(.enabled)
                 }
             } else if let result = model.portReply {
                 Label(result.message, systemImage: "exclamationmark.triangle")

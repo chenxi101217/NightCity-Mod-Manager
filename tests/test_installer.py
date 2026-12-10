@@ -102,16 +102,91 @@ class InstallerTest(unittest.TestCase):
     def test_pack_recipe(self):
         plugin_zip = self.source / "sample.zip"
         with ZipFile(plugin_zip, "w") as archive:
-            archive.writestr("red4ext/plugins/Museum/", b"")
-            archive.writestr("red4ext/plugins/Museum/sub/legacy.DLL", b"sample")
-            archive.writestr("red4ext/plugins/Museum/Tweaks/map.yaml", "example: true")
+            archive.writestr("Museum-1.0/red4ext/plugins/Museum/", b"")
+            archive.writestr("Museum-1.0/red4ext/plugins/Museum/sub/legacy.DLL", b"sample")
+            archive.writestr("Museum-1.0/red4ext/plugins/Museum/Tweaks/map.yaml", "example: true")
         analysis = self.call("port", portAction="analyze", zip=str(plugin_zip))
         self.assertEqual(analysis["port"]["code"], 1)
         result = self.call("port", portAction="package", zip=str(plugin_zip))
-        self.assertTrue(result["ok"], result)
-        with ZipFile(result["port"]["output"]) as archive:
+        self.assertFalse(result["ok"], result)
+        self.assertFalse(result["port"]["complete"])
+        output = Path(result["port"]["output"])
+        self.assertEqual(output.parent.name, "incomplete")
+        self.assertFalse(self.call("plan", files=[str(output)])["ok"])
+        with ZipFile(output) as archive:
             self.assertIn("r6/tweaks/Museum/map.yaml", archive.namelist())
             self.assertFalse(any(n.lower().endswith(".dll") for n in archive.namelist()))
+
+    def test_failed_native_build_is_not_installable(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        source = self.source / "wrapped.zip"
+        with ZipFile(source, "w") as archive:
+            archive.writestr("release/red4ext/plugins/NightCityCheck/NightCityCheck.dll", b"fixture")
+        with patch.object(mods, "port_build", side_effect=OSError("checker unavailable")), redirect_stdout(StringIO()):
+            output, complete = mods.port_package(source, self.source / "mods", self.game, "native")
+        self.assertFalse(complete)
+        self.assertTrue(mods.inspect(output).errors)
+        self.assertFalse(self.call("plan", files=[str(output)])["ok"])
+
+    def test_tweak_collision_and_deduplication(self):
+        source = self.source / "tweaks.zip"
+        target = "r6/tweaks/Museum/options.yaml"
+        options = dict(portAction="package", zip=str(source))
+        for data in (b"other", b"same"):
+            with ZipFile(source, "w") as archive:
+                archive.writestr("wrapper/red4ext/plugins/Museum/Tweaks/options.yaml", b"same")
+                archive.writestr("wrapper/" + target, data)
+            result = self.call("port", **options)
+            if data == b"other":
+                self.assertIn(target, result["message"])
+                self.assertNotIn("port", result)
+            else:
+                with ZipFile(result["port"]["output"]) as archive:
+                    self.assertEqual(archive.read(target), b"same")
+                    self.assertEqual(archive.namelist().count(target), 1)
+
+    def test_fresh_crossover_dependencies(self):
+        source = self.source / "mod.zip"
+        with ZipFile(source, "w") as archive:
+            archive.writestr("r6/tweaks/metro.yaml", "QA: true")
+        files = [str(source)]
+        self.assertFalse(self.call("plan", files=files)["ok"])
+        folder = self.source / "frameworks"
+        folder.mkdir()
+        for name in ("tweakxl", "redscript", "red4ext"):
+            with ZipFile(folder / (name + ".zip"), "w") as archive:
+                for marker in mods.FRAMEWORKS[name][0]:
+                    archive.writestr(marker, b"fixture")
+        plan = self.call("plan", files=files)
+        self.assertTrue(plan["ok"], plan)
+        self.assertEqual(plan["order"][-2:], ["tweakxl.zip", source.name])
+        self.assertCountEqual(plan["order"][:2], ["redscript.zip", "red4ext.zip"])
+        self.assertTrue(self.call("install", files=files, expected=plan["changes"])["ok"])
+        folder.rename(self.source / "stored")
+        self.assertEqual(self.call("plan", files=files)["changes"], [])
+        self.assertTrue(self.call("reset")["ok"])
+        self.assertFalse((self.game / "r6/tweaks/metro.yaml").exists())
+
+    @unittest.skipUnless(sys.platform == "darwin" and mods.platform.machine() == "arm64", "Apple Silicon only")
+    def test_native_setup_rejects_unsupported_game_and_bad_download(self):
+        from struct import pack
+        from uuid import UUID
+        binary = self.game / mods.MAC_EXE
+        binary.parent.mkdir(parents=True)
+        def fixture(uuid):
+            header = pack("<8I", 0xfeedfacf, 0x100000c, 0, 2, 1, 24, 0, 0)
+            binary.write_bytes(header + pack("<2I", 0x1b, 24) + UUID(uuid).bytes)
+        fixture("11111111-1111-1111-1111-111111111111")
+        self.assertIn("UUID", self.call("setup-native", profile="native")["message"])
+        fixture(mods.NATIVE_GAME_UUID)
+        original = binary.read_bytes()
+        folder = self.source / "native-setup"
+        folder.mkdir()
+        (folder / "redscript-v0.5.32-macos.zip").write_bytes(b"wrong")
+        self.assertIn("checksum", self.call("setup-native", profile="native")["message"])
+        self.assertEqual(binary.read_bytes(), original)
+        self.assertFalse((self.game / mods.STATE).exists())
 
     def test_framework_folder_aliases(self):
         for folder in ("前置mods", "frameworks"):
