@@ -1079,7 +1079,7 @@ def port_analyze(zip_path):
     for name in sorted(plugin_dirs):
         port = ports.get(name.casefold())
         if port is None:
-            print(tr("插件 {p0} → 无对应移植项目：仅能机械重打包（去 Windows 组件、迁移 tweaks），dylib 无法自动重建").format(p0=name))
+            print(tr("插件 {name} 缺少移植源码。打包时将检查原始 ZIP 是否自带配套的 Mac 插件。").format(name=name))
             overall = max(overall, 1)
             continue
         current = zip_surface_for_plugin(zip_path, name)
@@ -1138,7 +1138,29 @@ def port_build(root, profile, port):
     return dylib
 
 
-def port_package(zip_path, output_dir, root, profile):
+def supplied_mac_plugin(folder, removed):
+    """Accept a paired top-level DLL only with its matching native plugin in the same release."""
+    if len(removed) != 1:
+        return None
+    windows = Path(removed[0])
+    if windows.parent != Path(".") or windows.suffix.lower() != ".dll":
+        return None
+    if not folder.is_dir():
+        return None
+    native = next((p for p in folder.iterdir() if folded(p.name) == folded(windows.stem + ".dylib")), None)
+    if native is None or not native.is_file():
+        return None
+    # Inspect the arm64 slice and its RED4ext entry points without loading mod code.
+    header = subprocess.run(["/usr/bin/otool", "-arch", "arm64", "-hv", str(native)], capture_output=True, text=True)
+    exports = subprocess.run(["/usr/bin/nm", "-arch", "arm64", "-gUj", str(native)], capture_output=True, text=True)
+    signature = subprocess.run(["/usr/bin/codesign", "--verify", "--strict", str(native)], capture_output=True)
+    if (header.returncode or "DYLIB" not in header.stdout.split() or exports.returncode or signature.returncode
+            or not {"_Query", "_Main", "_Supports"} <= set(exports.stdout.splitlines())):
+        return None
+    return native
+
+
+def port_package(zip_path, output_dir, root, profile, export_partial=False):
     """Repackage a ZIP for Mac, rebuilding dylibs when matching projects are available.
     Return the generated ZIP path and its completeness status."""
     kit = port_kit()
@@ -1146,19 +1168,20 @@ def port_package(zip_path, output_dir, root, profile):
     plugin_dirs = zip_plugin_dirs(zip_path)
     with tempfile.TemporaryDirectory(prefix="port-package-") as temp:
         partial = False
-        removed_plugins = set()
+        removed_plugins = {}
         staging = Path(temp) / "contents"
         staging.mkdir()
         with ZipFile(zip_path) as archive:
             for member, parts in port_members(archive):
                 if folded(parts[-1]) == folded(PARTIAL_MARKER):
                     partial = True
+                    print(tr("请重新选择作者发布的原始 ZIP。不完整包已缺少原始组件。"))
                     continue
                 if Path(parts[-1]).suffix.lower() in WINDOWS_ONLY:
                     if len(parts) < 4 or parts[:2] != ["red4ext", "plugins"]:
                         partial = True
                     else:
-                        removed_plugins.add(parts[2])
+                        removed_plugins.setdefault(folded(parts[2]), []).append("/".join(parts[3:]))
                     print(tr("  移除 Windows 组件 → {p0}").format(p0="/".join(parts)))
                     continue
                 destination = staging.joinpath(*parts)
@@ -1188,12 +1211,16 @@ def port_package(zip_path, output_dir, root, profile):
             print(tr("  迁移 tweaks → {p0}").format(p0=file))
         for name in sorted(plugin_dirs):
             port = ports.get(name.casefold())
-            if port is None and any((plugins_root / name).glob("*.dylib")) and name not in removed_plugins:
+            removed = removed_plugins.get(folded(name), [])
+            if supplied_mac_plugin(plugins_root / name, removed):
+                print(tr("已核对并保留包内配套的 arm64 Mac 插件：{name}").format(name=name))
+                continue
+            if port is None and any((plugins_root / name).glob("*.dylib")) and not removed:
                 print(tr("检测到现有 Mac 插件，保留原文件：{name}").format(name=name))
                 continue
             if port is None:
                 partial = True
-                print(tr("插件 {p0} → 无对应移植项目，本次包不含 dylib（需人工移植）").format(p0=name))
+                print(tr("缺少 {name} 的可用 Mac 插件。请选择该 Mod 对应版本的 Mac 发行包，或使用包含其移植源码的工具包。").format(name=name))
                 continue
             current = zip_surface_for_plugin(zip_path, name)
             reference = reference_surface_for(port)
@@ -1220,6 +1247,9 @@ def port_package(zip_path, output_dir, root, profile):
                 print(tr("插件 {p0} → CrossOver 配置不重建 dylib（Windows 组件由原版包提供）").format(p0=name))
         output_dir = Path(output_dir)
         suffix = tr(" Mac 原生版 (自动转换).zip")
+        if partial and not export_partial:
+            print(tr("转换未完成，未生成安装包。"))
+            return None, False
         if partial:
             output_dir /= "incomplete"
             suffix = ".incomplete.zip"
@@ -1297,6 +1327,7 @@ def main():
         "zip_path", type=Path)
     package = port_actions.add_parser("package", help=tr("机械重打包生成 Mac 版 ZIP（可自动重建 dylib）"))
     package.add_argument("zip_path", type=Path)
+    package.add_argument("--export-partial", action="store_true", help=tr("允许导出未完成的移植材料"))
     package.add_argument("--output", type=Path, help=tr("输出目录，默认来源目录的 mods 子目录"))
     port_actions.add_parser("build", help=tr("用内置移植源码为本机游戏版本重建 dylib")).add_argument(
         "plugin", nargs="?")
@@ -1341,7 +1372,7 @@ def main():
                     raise ModError(tr("port-kit/ports 中没有 {p0} 的移植项目").format(p0=plugin))
                 port_build(root, args.profile, port)
                 return 0
-            _, complete = port_package(args.zip_path, args.output or args.source / "mods", root, args.profile)
+            _, complete = port_package(args.zip_path, args.output or args.source / "mods", root, args.profile, args.export_partial)
             return 0 if complete else 1
         if args.command == "rollback":
             rollback(root, args.id)

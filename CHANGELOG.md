@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.0.0-beta.4
+
+- Recognize paired native plugins in mixed-platform releases. Keep incomplete exports behind an explicit advanced action.
+
 ## 3.0.0-beta.3
 
 - Made the bundled kit the default each time the app opens and simplified the conversion flow.

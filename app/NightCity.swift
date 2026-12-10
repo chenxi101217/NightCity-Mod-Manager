@@ -132,6 +132,7 @@ struct Request: Encodable {
     var expected: [Change]? = nil
     var transaction: String? = nil
     var portKit: String? = nil
+    var exportPartial = false
     var portAction: String? = nil
     var zip: String? = nil
     var output: String? = nil
@@ -326,11 +327,12 @@ final class Model: ObservableObject {
         busy = nil
     }
 
-    func packagePort() async {
+    func packagePort(exportPartial: Bool = false) async {
         guard busy == nil, let zip = portZip else { return }
         busy = tr("正在生成 Mac 版安装包（首次含编译，可能需要几分钟）", "Building Mac package. Compilation can take a few minutes.")
         var input = request("port")
         input.portAction = "package"
+        input.exportPartial = exportPartial
         input.zip = zip
         portReply = await perform(input)
         busy = nil
@@ -893,6 +895,9 @@ struct InstallerView: View {
                     .foregroundStyle(Color.orange).textSelection(.enabled)
             }
             DisclosureGroup(tr("高级选项", "Advanced options")) {
+                Button(tr("允许导出未完成的移植材料", "Build allowing incomplete output")) {
+                    Task { await model.packagePort(exportPartial: true) }
+                }.disabled(model.busy != nil || model.portZip == nil)
                 HStack {
                     Button(tr("选择移植工具包…", "Choose port kit…")) {
                         let picker = NSOpenPanel()

@@ -1,4 +1,6 @@
-# 3.0.0-beta.3 · Public beta
+# 3.0.0-beta.4 · Public beta
+
+**Beta 4** — The default build stops when native components are missing. Paired native plugins can be reused from the same ZIP after architecture, signature and export checks.
 
 **Beta 3** — Mac ports now starts with the bundled kit and shows custom kits in Advanced options. History includes the game-relative paths affected by each transaction. The user guides cover GitHub connectivity for first-time setup in mainland China.
 
@@ -15,8 +17,8 @@
 ## Publish on GitHub
 
 1. Put the repository files, including the hidden .github directory, at the root of your GitHub repository. Keep dist outside Git history.
-2. Create a draft release with tag `v3.0.0-beta.3`, title `Night City Mod Manager 3.0.0 Beta 3`, and mark **pre-release**. Use the release notes above.
-3. Attach `NightCity-Mod-Manager-3.0.0-beta.3-arm64.zip` and `SHA256SUMS` from the same build. Verify the ZIP after extraction with `codesign --verify --deep --strict "Night City Mod Manager.app"`.
+2. Create a draft release with tag `v3.0.0-beta.4`, title `Night City Mod Manager 3.0.0 Beta 4`, and mark **pre-release**. Use the release notes above.
+3. Attach `NightCity-Mod-Manager-3.0.0-beta.4-arm64.zip` and `SHA256SUMS` from the same build. Verify the ZIP after extraction with `codesign --verify --deep --strict "Night City Mod Manager.app"`.
 4. CI checks the source on each push or pull request. The manual **Build Mac release** workflow builds, tests and retains the app ZIP and checksum as artifacts.
 
 The distributed beta is ad-hoc signed. A Developer ID identity and Apple notarization are needed for a notarized distribution.

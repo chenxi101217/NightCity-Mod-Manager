@@ -116,12 +116,39 @@ class InstallerTest(unittest.TestCase):
         result = self.call("port", portAction="package", zip=str(plugin_zip))
         self.assertFalse(result["ok"], result)
         self.assertFalse(result["port"]["complete"])
+        self.assertIsNone(result["port"]["output"])
+        self.assertFalse((self.source / "mods/incomplete").exists())
+        result = self.call("port", portAction="package", zip=str(plugin_zip), exportPartial=True)
         output = Path(result["port"]["output"])
         self.assertEqual(output.parent.name, "incomplete")
         self.assertFalse(self.call("plan", files=[str(output)])["ok"])
         with ZipFile(output) as archive:
             self.assertIn("r6/tweaks/Museum/map.yaml", archive.namelist())
             self.assertFalse(any(n.lower().endswith(".dll") for n in archive.namelist()))
+
+    @unittest.skipUnless(os.getenv("NIGHTCITY_FRAMEWORK_ZIPS"), "requires a native release fixture")
+    def test_mixed_release_reuses_verified_native_counterpart(self):
+        release = Path(os.environ["NIGHTCITY_FRAMEWORK_ZIPS"]) / "RED4ext-macOS-arm64-0.3.0.zip"
+        folder = "red4ext/plugins/ArchiveXL/"
+        with ZipFile(release) as archive:
+            library = archive.read("RED4ext-macOS-arm64-0.3.0/" + folder + "ArchiveXL.dylib")
+        for title, native, extra in (("paired", library, False), ("invalid", b"fixture", False),
+                                      ("missing-helper", library, True)):
+            source = self.source / (title + ".zip")
+            with ZipFile(source, "w") as archive:
+                archive.writestr(folder + "ArchiveXL.dll", b"windows fixture")
+                archive.writestr(folder + "ArchiveXL.dylib", native)
+                if extra:
+                    archive.writestr(folder + "helper.dll", b"windows helper fixture")
+            result = self.call("port", portAction="package", zip=str(source), profile="native")
+            if title == "paired":
+                self.assertTrue(result["ok"], result)
+                with ZipFile(result["port"]["output"]) as output:
+                    self.assertEqual(output.read(folder + "ArchiveXL.dylib"), library)
+                    self.assertNotIn(folder + "ArchiveXL.dll", output.namelist())
+            else:
+                self.assertFalse(result["ok"], result)
+                self.assertIsNone(result["port"]["output"])
 
     def test_failed_native_build_is_not_installable(self):
         from contextlib import redirect_stdout
@@ -130,7 +157,7 @@ class InstallerTest(unittest.TestCase):
         with ZipFile(source, "w") as archive:
             archive.writestr("release/red4ext/plugins/NightCityCheck/NightCityCheck.dll", b"fixture")
         with patch.object(mods, "port_build", side_effect=OSError("checker unavailable")), redirect_stdout(StringIO()):
-            output, complete = mods.port_package(source, self.source / "mods", self.game, "native")
+            output, complete = mods.port_package(source, self.source / "mods", self.game, "native", export_partial=True)
         self.assertFalse(complete)
         self.assertTrue(mods.inspect(output).errors)
         self.assertFalse(self.call("plan", files=[str(output)])["ok"])
@@ -138,7 +165,7 @@ class InstallerTest(unittest.TestCase):
     def test_tweak_collision_and_deduplication(self):
         source = self.source / "tweaks.zip"
         target = "r6/tweaks/Museum/options.yaml"
-        options = dict(portAction="package", zip=str(source))
+        options = dict(portAction="package", zip=str(source), exportPartial=True)
         for data in (b"other", b"same"):
             with ZipFile(source, "w") as archive:
                 archive.writestr("wrapper/red4ext/plugins/Museum/Tweaks/options.yaml", b"same")

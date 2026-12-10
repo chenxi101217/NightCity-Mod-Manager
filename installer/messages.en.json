@@ -175,5 +175,11 @@
   "缺少 Mac 前置 {p0} → {p1}。请在游戏版本下选择「首次配置 Mac 前置」，完成后重新预览。": "Missing native requirement {p0} → {p1}. Choose Set up Mac frameworks under Game edition, then preview again.",
   "找到 Windows 组件，需移植后才能在 Mac 上使用。": "Windows components found. A native port is required.",
   "检测到现有 Mac 插件，保留原文件：{name}": "Keeping the supplied Mac plugin: {name}",
-  "  新接口尚未实现。可导出移植包；补全源码后再生成可安装版本。": "  Added interfaces are not implemented. Update the port source to build an installable release."
+  "  新接口尚未实现。可导出移植包；补全源码后再生成可安装版本。": "  Added interfaces are not implemented. Update the port source to build an installable release.",
+  "请重新选择作者发布的原始 ZIP。不完整包已缺少原始组件。": "Choose the author's original ZIP. This incomplete archive is missing original components.",
+  "已核对并保留包内配套的 arm64 Mac 插件：{name}": "Verified and kept the paired arm64 Mac plugin from the archive: {name}",
+  "插件 {name} 缺少移植源码。打包时将检查原始 ZIP 是否自带配套的 Mac 插件。": "No port source for {name}. Packaging will check for a paired Mac plugin in the original ZIP.",
+  "缺少 {name} 的可用 Mac 插件。请选择该 Mod 对应版本的 Mac 发行包，或使用包含其移植源码的工具包。": "Missing a usable Mac plugin for {name}. Choose the Mac release matching this mod version or a kit with its port source.",
+  "转换未完成，未生成安装包。": "Conversion incomplete. No installation package was created.",
+  "允许导出未完成的移植材料": "Allow exporting incomplete port materials"
 }
