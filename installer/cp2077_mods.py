@@ -1099,8 +1099,6 @@ def port_analyze(zip_path):
         else:
             print(tr("  结论：接口有破坏性变化，自动转换只能完成打包；dylib 需要修改源码后重建。"))
         overall = max(overall, level)
-    if overall == 2:
-        print(tr("如需协助：把本报告与新版 Mod ZIP 发给移植维护者（App 生成的包已包含除 dylib 外的全部内容）。"))
     return overall
 
 

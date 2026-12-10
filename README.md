@@ -12,11 +12,13 @@
 2. Choose **English** or **Simplified Chinese** in the header. Select your game edition. Use **Choose game folder** if auto-detect finds zero or multiple installations. The native profile targets the Steam Mac game.
 3. Drop mod ZIPs into the library, or choose a source folder and **Rescan**. Store mod ZIPs in `mods/` and dependencies in `frameworks/`. A single ZIP may also be added directly.
 4. Select packages and choose **Preview install**. Review missing dependencies, install order and the replacement list. **Replacements only** filters the view. Installing applies the entire plan. Quit the game before confirming.
-5. Sign in to Steam and use **Launch game**. Use **History** to roll back one installation or all recorded installations, newest first. If a file has since changed, rollback stops and identifies it. Keep the game folder’s `.cp2077-mod-installer/` directory with its backups.
+5. Sign in to Steam and use **Launch game**. Use **History** to roll back one installation or all recorded installations, newest first. Expand **Show files** to see each game-relative path and whether it was added, replaced, removed or restored. If a file has since changed, rollback stops and identifies it. Keep the game folder’s `.cp2077-mod-installer/` directory with its backups.
 
 ## Installing the first mod on a clean game
 
 **Steam Mac 2.5.0 on Apple Silicon.** Quit the game, select the native edition and choose **Set up Mac frameworks** under Game edition. The manager verifies the executable UUID and the SHA-256 of both upstream ZIPs. It prepares the publisher's setup on a copy of the executable, then installs the signed executable and frameworks in one recoverable transaction. Even plain archives need ArchiveXL with this loader. Select a mod and preview it after setup. Roll back the mods before rolling back framework setup.
+
+**In mainland China**, online setup requires a connection that can reach GitHub and download GitHub Releases assets. If downloads fail, check that both release ZIPs are reachable or use the offline option below.
 
 For offline setup, put the exact assets [redscript-v0.5.32-macos.zip](https://github.com/jac3km4/redscript/releases/tag/v0.5.32) and [RED4ext-macOS-arm64-0.3.0.zip](https://github.com/codeman101/RED4ext-macos/releases/tag/v0.3.0) in `native-setup/` inside the chosen source folder. Setup preserves existing differing framework files and reports the conflict. Other game builds need matching upstream frameworks. The CLI equivalent is `--profile native setup-native`.
 
@@ -34,6 +36,8 @@ For offline setup, put the exact assets [redscript-v0.5.32-macos.zip](https://gi
 Game checks, status and previews are read-only. Installation state is shared by tools targeting the same game directory. For large assets the library uses a quick size check. Preview verifies file contents before writing. **Update needed** compares a local ZIP with installed files. The manager runs locally and requires no service account.
 
 ## Porting and updates
+
+Choose **Mac ports → Choose mod ZIP → Build Mac package**. The bundled kit is active by default. Open **Advanced options** only to select an external port project.
 
 The Mac ports panel compares script declarations in a ZIP with a port's reference files. It can rearrange assets and build a native library when a matching source project is available. Conflicting tweak files stop conversion. Incomplete ports are saved under `incomplete/` for maintainers and cannot be installed through the library. This release includes **NightCityCheck**, a minimal loader-check project, and supports separately selected trusted port kits. CMake and Xcode Command Line Tools are required for recompilation.
 

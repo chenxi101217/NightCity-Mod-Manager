@@ -59,7 +59,13 @@ class InstallerTest(unittest.TestCase):
             history = self.call("install", lang, expected=plan["changes"], replace=True)["history"]
             self.assertEqual(self.call("plan", lang)["changes"], [])
             active = next(entry["id"] for entry in history if entry["status"] == "installed")
+            expected_files = [{"path": str(path.relative_to(self.game)), "replace": replace}
+                              for path, replace in ((self.first, True), (self.second, False))]
+            self.assertCountEqual(next(r for r in history if r["id"] == active)["files"], expected_files)
             self.assertTrue(self.call(verb, lang, transaction=active)["ok"])
+            rolled = next(r for r in self.call("history", lang)["history"] if r["id"] == active)
+            self.assertEqual(rolled["status"], "rolled-back")
+            self.assertCountEqual(rolled["files"], expected_files)
             self.assertEqual(self.first.read_bytes(), b"RDARold")
             self.assertFalse(self.second.exists())
 

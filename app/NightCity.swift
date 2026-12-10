@@ -97,6 +97,7 @@ struct Change: Codable, Identifiable {
 struct Record: Decodable, Identifiable {
     let id, status, date: String
     let count: Int
+    var files: [Change] = []
     var label: String {
         switch status {
         case "installed": tr("已安装", "Installed")
@@ -130,6 +131,7 @@ struct Request: Encodable {
     var replace = false
     var expected: [Change]? = nil
     var transaction: String? = nil
+    var portKit: String? = nil
     var portAction: String? = nil
     var zip: String? = nil
     var output: String? = nil
@@ -149,7 +151,7 @@ enum Backend {
             for name in env.keys.filter({ $0.hasPrefix("PYTHON") || $0.hasPrefix("DYLD_") }) {
                 env.removeValue(forKey: name)
             }
-            env["NIGHTCITY_PORT_KIT"] = UserDefaults.standard.string(forKey: "portKitPath")
+            env["NIGHTCITY_PORT_KIT"] = request.portKit
             env["NIGHTCITY_LANG"] = preferredLanguage()
             env["PYTHONHOME"] = runtime.path
             process.environment = env
@@ -216,8 +218,8 @@ final class Model: ObservableObject {
     @Published var filter = ""
     @Published var packageState = "all"
     @Published var replacementsOnly = false
-    @Published var customKit = UserDefaults.standard.string(forKey: "portKitPath") {
-        didSet { UserDefaults.standard.set(customKit, forKey: "portKitPath"); portReply = nil }
+    @Published var customKit: String? {
+        didSet { portReply = nil }
     }
     @Published var portZip: String? = nil
     @Published var portReply: Reply? = nil
@@ -239,7 +241,7 @@ final class Model: ObservableObject {
     }
 
     func request(_ command: String) -> Request {
-        Request(command: command, profile: profile.rawValue, source: source, game: game)
+        Request(command: command, profile: profile.rawValue, source: source, game: game, portKit: command == "port" ? customKit : nil)
     }
 
     func start() async {
@@ -844,25 +846,12 @@ struct InstallerView: View {
 
     @ViewBuilder private var portDetails: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(tr("把新版 Mod 的 Windows ZIP 一键转换成 macOS 原生版。转换会：去掉 Windows 插件（.dll/.exe/.asi）、", "Prepare a Windows mod archive for the Mac edition. Packaging removes Windows plugin binaries, ")
-                 + tr("迁移 tweaks 到 r6/tweaks、用内置源码为当前游戏版本重建 dylib（需 cmake 和 Xcode 命令行工具）。", "moves tweaks into r6/tweaks and can rebuild supported plugins with CMake and Xcode Command Line Tools."))
+            Text(model.customKit == nil
+                 ? tr("已启用内置移植工具包。选择 Mod ZIP 后即可生成 Mac 安装包。", "The bundled port kit is active. Choose a mod ZIP to build a Mac package.")
+                 : tr("当前使用自选工具包。可在高级选项中切回内置工具包。", "A custom kit is active. Switch to the bundled kit in Advanced options."))
                 .font(.subheadline).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
             HStack {
-                Button(tr("选择移植工具包…", "Choose port kit…")) {
-                    let picker = NSOpenPanel()
-                    picker.canChooseDirectories = true
-                    picker.canChooseFiles = false
-                    picker.message = tr("选择可信的源码工具包。生成插件时会运行其中的 CMake 构建脚本。", "Choose a trusted source kit. Building a plugin runs its CMake scripts.")
-                    if picker.runModal() == .OK, let folder = picker.url { model.customKit = folder.path }
-                }
-                if let kit = model.customKit {
-                    Text(URL(fileURLWithPath: kit).lastPathComponent).lineLimit(1).help(kit)
-                    Button(tr("使用内置工具包", "Use bundled kit")) { model.customKit = nil }
-                }
-            }.disabled(model.busy != nil)
-            HStack {
-                Button(tr("选择新版 Mod ZIP…", "Choose mod ZIP…")) { selectPortZIP() }
+                Button(tr("选择 Mod ZIP…", "Choose mod ZIP…")) { selectPortZIP() }
                     .disabled(model.busy != nil)
                 if let zip = model.portZip {
                     Text((zip as NSString).lastPathComponent)
@@ -871,9 +860,9 @@ struct InstallerView: View {
                 }
             }
             HStack {
-                Button(tr("① 分析接口差异", "Compare interfaces")) { Task { await model.analyzePort() } }
+                Button(tr("分析接口差异", "Compare interfaces")) { Task { await model.analyzePort() } }
                     .disabled(model.busy != nil || model.portZip == nil)
-                Button(tr("② 生成 Mac 版安装包", "Build Mac package")) { Task { await model.packagePort() } }
+                Button(tr("生成 Mac 版安装包", "Build Mac package")) { Task { await model.packagePort() } }
                     .buttonStyle(.borderedProminent).tint(accent)
                     .disabled(model.busy != nil || model.portZip == nil)
             }
@@ -881,7 +870,7 @@ struct InstallerView: View {
                 if let code = result.code, result.action == "analyze" {
                     Label(code == 0 ? tr("接口检查完成", "Interface check complete")
                           : code == 1 ? tr("请核对新增接口或缺少移植项目的插件", "Review the report for additions or plugins without a port")
-                          : tr("接口有破坏性变化：打包可用，dylib 需协助者改代码", "Breaking changes detected. Update the plugin source before rebuilding."),
+                          : tr("接口有不兼容的变化，需要更新插件源码", "Breaking changes detected. Update the plugin source before rebuilding."),
                           systemImage: code == 0 ? "checkmark.circle" : "exclamationmark.triangle")
                         .font(.headline).foregroundStyle(code == 0 ? accent : Color.orange)
                         .fixedSize(horizontal: false, vertical: true)
@@ -902,15 +891,22 @@ struct InstallerView: View {
             } else if let result = model.portReply {
                 Label(result.message, systemImage: "exclamationmark.triangle")
                     .foregroundStyle(Color.orange).textSelection(.enabled)
-            } else {
-                Label(tr("先选择新版 Mod 的 ZIP（作者发布的更新通常是 Windows 版），再按 ①② 操作。", "Choose the updated mod archive, compare interfaces, then build the Mac package."),
-                      systemImage: "info.circle")
-                    .font(.subheadline).foregroundStyle(.secondary)
             }
-            Text(tr("若接口差异较大导致 dylib 无法自动重建，本页报告已经列出了全部差异——把报告和新的 ZIP 发给协助者补全即可，", "If the plugin needs code changes, share the comparison report with its maintainer.")
-                 + tr("生成的安装包除 dylib 外已可直接使用。", " Check the build report for omitted libraries before using the package."))
-                .font(.caption).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            DisclosureGroup(tr("高级选项", "Advanced options")) {
+                HStack {
+                    Button(tr("选择移植工具包…", "Choose port kit…")) {
+                        let picker = NSOpenPanel()
+                        picker.canChooseDirectories = true
+                        picker.canChooseFiles = false
+                        picker.message = tr("选择可信的源码工具包。生成插件时会运行其中的 CMake 构建脚本。", "Choose a trusted source kit. Building a plugin runs its CMake scripts.")
+                        if picker.runModal() == .OK, let folder = picker.url { model.customKit = folder.path }
+                    }
+                    if let kit = model.customKit {
+                        Text(URL(fileURLWithPath: kit).lastPathComponent).lineLimit(1).help(kit)
+                        Button(tr("使用内置工具包", "Use bundled kit")) { model.customKit = nil }
+                    }
+                }.disabled(model.busy != nil)
+            }
         }
     }
 
@@ -1016,6 +1012,22 @@ struct InstallerView: View {
                             .disabled(model.busy != nil)
                     }
                 }
+                DisclosureGroup(tr("查看文件", "Show files")) {
+                    LazyVStack(alignment: .leading, spacing: 5) {
+                        ForEach(record.files, id: \.path) { file in
+                            HStack(alignment: .firstTextBaseline) {
+                                if record.status != "pending" {
+                                    Text(record.status == "rolled-back"
+                                         ? (file.replace ? tr("已还原", "Restored") : tr("已移除", "Removed"))
+                                         : (file.replace ? tr("已替换", "Replaced") : tr("已新增", "Added")))
+                                        .foregroundStyle(.secondary)
+                                }
+                                Text(verbatim: file.path).textSelection(.enabled)
+                            }
+                            .font(.caption)
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                }
                 Rectangle().fill(divider).frame(height: 1)
             }
             if model.records.contains(where: { $0.status != "rolled-back" }) {
@@ -1104,7 +1116,7 @@ struct InstallerView: View {
         picker.allowedContentTypes = [.zip]
         picker.allowsMultipleSelection = false
         picker.canChooseDirectories = false
-        picker.message = tr("选择要转换的新版 Mod ZIP（作者发布的更新通常是 Windows 版）。", "Choose the updated mod ZIP to prepare for Mac.")
+        picker.message = tr("选择要转换的 Mod ZIP。", "Choose a mod ZIP to prepare for Mac.")
         guard picker.runModal() == .OK, let path = picker.url?.path else { return }
         model.portZip = path
         model.portReply = nil

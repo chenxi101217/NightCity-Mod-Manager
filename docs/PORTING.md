@@ -1,6 +1,6 @@
 # Port kits
 
-A kit contains `sdk/include/` plus one or more source projects under `ports/<name>/`. Choose a trusted kit in **Mac ports → Choose port kit**, or set `NIGHTCITY_PORT_KIT` for the CLI. Building runs the selected project's CMake scripts.
+A kit contains `sdk/include/` plus one or more source projects under `ports/<name>/`. The app starts with its bundled kit. Choose an optional trusted kit in **Mac ports → Advanced options → Choose port kit**, or set `NIGHTCITY_PORT_KIT` for the CLI. Building runs the selected project's CMake scripts.
 
 | File | Purpose |
 |---|---|

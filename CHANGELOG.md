@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.0.0-beta.3
+
+- Made the bundled kit the default each time the app opens and simplified the conversion flow.
+- Added per-file installation and rollback details to History, including earlier transactions.
+- Documented GitHub connectivity and the offline setup option for users in mainland China.
+
 ## 3.0.0-beta.2
 
 - Added reversible first-time Mac framework setup for the supported Steam build, with verified online and offline packages.

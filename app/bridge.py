@@ -81,6 +81,7 @@ def history(root):
                 "status": data["status"],
                 "date": datetime.fromtimestamp(journal.stat().st_mtime).isoformat(timespec="seconds"),
                 "count": len(data["files"]),
+                "files": [{"path": row["path"], "replace": row["old"] is not None} for row in data["files"]],
             })
     return sorted(records, key=lambda record: record["date"], reverse=True)
 
