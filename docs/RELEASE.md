@@ -2,6 +2,10 @@
 
 Release candidate for Apple Silicon on macOS 26 or later. The native profile targets the Steam Mac edition. The CrossOver profile uses an existing Windows installation in a bottle. Original code is copyright Lucas Chen and licensed under MIT.
 
+## AI-assisted development and testing status
+
+Lucas Chen developed this project with AI assistance, including DeepSeek and Codex. This public prerelease is intended for testing. Features may be incomplete or behave unexpectedly. Support for individual mods, game builds, and AI-generated ports is not guaranteed.
+
 ## Distribution files
 
 | File | Intended use |
@@ -27,6 +31,6 @@ The build script reads the release identifier from `NightCityReleaseVersion` in 
 
 For the clean-install integration test, set `NIGHTCITY_CLEAN_EXECUTABLE` to a locally owned, unmodified Steam Mac 2.5.0 executable and `NIGHTCITY_FRAMEWORK_ZIPS` to the folder containing both pinned upstream ZIPs before running the tests. Tests copy these inputs into disposable game directories. Gameplay, third-party mod behavior and online model quality require separate testing.
 
-## GitHub handoff
+## GitHub release
 
-The manual **Build Mac release** workflow produces downloadable Actions artifacts with read-only repository access. It does not create tags or publish releases. When the maintainer approves distribution, the intended prerelease tag is `v3.0.0-rc.1`. Attach the two ZIPs and checksums from the same build. Keep prior beta archives separate. See the [changelog](../CHANGELOG.md) for the version history.
+The public testing version uses the tag `v3.0.0-rc.1`. The manual **Build Mac release** workflow produces downloadable Actions artifacts with read-only repository access. See the [changelog](../CHANGELOG.md) for the version history.

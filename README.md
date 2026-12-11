@@ -6,7 +6,11 @@
 
 ![English app window showing two selected packages, install order and a file that will be backed up](docs/preview-en.png)
 
-**3.0.0-rc.1 · Apple Silicon · macOS 26 or later.**
+**3.0.0-rc.1 · Public prerelease · Apple Silicon · macOS 26 or later**
+
+Lucas Chen developed this project with AI assistance, including DeepSeek and Codex. Features may be incomplete or behave unexpectedly. Compatibility with individual mods, game builds, and AI-generated ports is not guaranteed.
+
+[Download the prerelease](https://github.com/chenxi101217/NightCity-Mod-Manager/releases/tag/v3.0.0-rc.1)
 
 ## Get started
 

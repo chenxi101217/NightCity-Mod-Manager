@@ -6,7 +6,11 @@
 
 ![中文界面示例，显示两个选中的 Mod、安装顺序以及一项待备份覆盖的文件](docs/preview-zh.png)
 
-**3.0.0-rc.1 · Apple Silicon · macOS 26 或更高版本。**
+**3.0.0-rc.1 · 公开测试版 · Apple Silicon · macOS 26 或更高版本**
+
+本项目由 Lucas Chen 借助 DeepSeek、Codex 等 AI 工具辅助开发。目前部分功能可能不完整或运行不稳定，无法保证每个 Mod、游戏版本或 AI 生成的移植都能正常使用。
+
+[下载测试版](https://github.com/chenxi101217/NightCity-Mod-Manager/releases/tag/v3.0.0-rc.1)
 
 ## 第一次使用
 
