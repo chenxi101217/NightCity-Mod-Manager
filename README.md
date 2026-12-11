@@ -1,16 +1,12 @@
 # Night City Mod Manager
 
-**Preview every file a Cyberpunk 2077 mod will change on your Mac.** Choose the native Steam edition or the Windows edition inside CrossOver, review dependencies and replacements, then install with a recoverable file journal.
+**A Cyberpunk 2077 mod manager for Apple Silicon Macs.** Preview file changes, install and roll back mods, and convert supported packages for the native Steam Mac edition. The CrossOver profile manages mods for the Windows edition.
 
-[Simplified Chinese user guide](README.zh-CN.md) · [Release notes](docs/RELEASE.md) · [Mac ports](docs/PORTING.md)
+[**Download for Apple Silicon**](https://github.com/chenxi101217/NightCity-Mod-Manager/releases/download/v3.0.0-rc.1/NightCity-Mod-Manager-3.0.0-rc.1-arm64.zip) · [Release notes and checksums](https://github.com/chenxi101217/NightCity-Mod-Manager/releases/tag/v3.0.0-rc.1) · [简体中文](README.zh-CN.md)
+
+**3.0.0-rc.1 · Public prerelease · macOS 26 or later.** Compatibility varies by mod and game build.
 
 ![English app window showing two selected packages, install order and a file that will be backed up](docs/preview-en.png)
-
-**3.0.0-rc.1 · Public prerelease · Apple Silicon · macOS 26 or later**
-
-This prerelease may be unstable, and compatibility varies by mod and game build.
-
-[Download the prerelease](https://github.com/chenxi101217/NightCity-Mod-Manager/releases/tag/v3.0.0-rc.1)
 
 ## Get started
 

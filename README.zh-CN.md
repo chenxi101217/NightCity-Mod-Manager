@@ -1,16 +1,12 @@
 # Night City Mod Manager
 
-**在安装 Cyberpunk 2077 Mod 前，看清每一个将被写入或覆盖的文件。** 在同一个 Mac 应用里选择 Steam 原生版或 CrossOver 瓶内的 Windows 版，核对依赖和文件清单，再备份安装。需要撤销时，可按安装记录还原。
+**面向 Apple Silicon Mac 的 Cyberpunk 2077 Mod 管理器。** 安装前可预览文件改动，安装后可通过记录回退。支持转换部分 Mod 为原生 Steam Mac 安装包，也能管理 CrossOver 瓶内 Windows 版的 Mod。
 
-[English](README.md) · [发布说明（英文）](docs/RELEASE.md) · [移植工具包（英文）](docs/PORTING.md)
+[**下载 Apple Silicon 版**](https://github.com/chenxi101217/NightCity-Mod-Manager/releases/download/v3.0.0-rc.1/NightCity-Mod-Manager-3.0.0-rc.1-arm64.zip) · [发布说明和校验文件](https://github.com/chenxi101217/NightCity-Mod-Manager/releases/tag/v3.0.0-rc.1) · [English](README.md)
+
+**3.0.0-rc.1 · 公开测试版 · macOS 26 或更高版本。** 兼容性因 Mod 和游戏版本而异。
 
 ![中文界面示例，显示两个选中的 Mod、安装顺序以及一项待备份覆盖的文件](docs/preview-zh.png)
-
-**3.0.0-rc.1 · 公开测试版 · Apple Silicon · macOS 26 或更高版本**
-
-测试版可能不稳定，兼容性因 Mod 和游戏版本而异。
-
-[下载测试版](https://github.com/chenxi101217/NightCity-Mod-Manager/releases/tag/v3.0.0-rc.1)
 
 ## 第一次使用
 
