@@ -8,7 +8,7 @@
 
 **3.0.0-rc.1 · Public prerelease · Apple Silicon · macOS 26 or later**
 
-Lucas Chen developed this project with AI assistance, including DeepSeek and Codex. Features may be incomplete or behave unexpectedly. Compatibility with individual mods, game builds, and AI-generated ports is not guaranteed.
+This prerelease may be unstable, and compatibility varies by mod and game build.
 
 [Download the prerelease](https://github.com/chenxi101217/NightCity-Mod-Manager/releases/tag/v3.0.0-rc.1)
 
@@ -72,3 +72,5 @@ python3 installer/cp2077_mods.py --profile native port analyze "Example.zip"
 ```
 
 See [release and verification](docs/RELEASE.md) for packaging, tests, limitations and GitHub release steps. Original manager code is distributed under [MIT](LICENSE). Bundled components have [separate notices](licenses/NOTICE.md). Cyberpunk 2077 belongs to CD PROJEKT RED. This is an independent community tool.
+
+This project was developed with AI assistance.

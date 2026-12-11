@@ -1,10 +1,8 @@
 # Night City Mod Manager 3.0.0-rc.1
 
-Release candidate for Apple Silicon on macOS 26 or later. The native profile targets the Steam Mac edition. The CrossOver profile uses an existing Windows installation in a bottle. Original code is copyright Lucas Chen and licensed under MIT.
+Release candidate for Apple Silicon on macOS 26 or later. The native profile targets the Steam Mac edition. The CrossOver profile uses an existing Windows installation in a bottle. The project is licensed under [MIT](../LICENSE).
 
-## AI-assisted development and testing status
-
-Lucas Chen developed this project with AI assistance, including DeepSeek and Codex. This public prerelease is intended for testing. Features may be incomplete or behave unexpectedly. Support for individual mods, game builds, and AI-generated ports is not guaranteed.
+This prerelease may be unstable, and compatibility varies by mod and game build.
 
 ## Distribution files
 
@@ -34,3 +32,5 @@ For the clean-install integration test, set `NIGHTCITY_CLEAN_EXECUTABLE` to a lo
 ## GitHub release
 
 The public testing version uses the tag `v3.0.0-rc.1`. The manual **Build Mac release** workflow produces downloadable Actions artifacts with read-only repository access. See the [changelog](../CHANGELOG.md) for the version history.
+
+This project was developed with AI assistance.

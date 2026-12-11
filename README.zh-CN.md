@@ -8,7 +8,7 @@
 
 **3.0.0-rc.1 · 公开测试版 · Apple Silicon · macOS 26 或更高版本**
 
-本项目由 Lucas Chen 借助 DeepSeek、Codex 等 AI 工具辅助开发。目前部分功能可能不完整或运行不稳定，无法保证每个 Mod、游戏版本或 AI 生成的移植都能正常使用。
+测试版可能不稳定，兼容性因 Mod 和游戏版本而异。
 
 [下载测试版](https://github.com/chenxi101217/NightCity-Mod-Manager/releases/tag/v3.0.0-rc.1)
 
@@ -66,3 +66,5 @@ TEST_APP="$PWD/dist/Night City Mod Manager.app" python3 -B -m unittest discover 
 ```
 
 命令行使用示例为 `python3 installer/cp2077_mods.py --profile native doctor`。环境变量 `NIGHTCITY_LANG=zh` 或 `en` 可选择输出语言。[发布与校验（英文）](docs/RELEASE.md) · [MIT 许可](LICENSE)
+
+本项目在开发过程中使用了 AI 辅助。
