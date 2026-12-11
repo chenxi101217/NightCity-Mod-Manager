@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.0.0-beta.6
+
+- Added reviewed AI source port drafts, compiler feedback and verified experimental ZIPs for standalone RED4ext C++ plugins.
+- Added optional GitHub repository search, local LM Studio inference and opt-in DeepSeek requests.
+
 ## 3.0.0-beta.5
 
 - Added a local release library for whole packages and shared plugins, with game-specific content matching.

@@ -68,3 +68,13 @@ python3 installer/cp2077_mods.py --profile native port analyze "示例.zip"
 ```
 
 打包、测试范围和 GitHub 发布流程见[发布说明](docs/RELEASE.md)。管理器原创代码使用 [MIT 许可证](LICENSE)，内置组件见[第三方声明](licenses/NOTICE.md)。Cyberpunk 2077属于 CD PROJEKT RED，本项目由社区独立维护。
+
+## AI 辅助源码移植
+
+选择 Steam Mac 原生版游戏和原始 Windows Mod ZIP，在「Mac 移植 → AI 源码移植」中选择与发行版相符的 C++ 插件源码目录。如果只有安装 ZIP，可点「用插件名搜索 GitHub 源码」查询候选仓库，核对作者和版本后再使用。
+
+本机模式：在 LM Studio 启动 1234 端口的本地服务器，输入已安装的模型 ID。云端模式：选择 DeepSeek，输入你自己的 API Key 和模型 ID。点击发送按钮后，会提交所选 C++ 源文件、头文件、包内 redscript 和此次编译诊断。按你的 API 账户计费。密钥仅在当前会话使用，请求期间会短暂写入私有临时目录中的请求头文件。
+
+审阅修改差异后点「已审阅修改，编译并验证」。需要 Xcode 命令行工具。若编译失败，再点生成按钮，模型会基于当前草稿和编译错误修改。成功的 ZIP 在来源目录的 `ai-builds/`，可用 Finder 定位，添加到管理器后预览安装。通过加载器检查后，仍需进游戏测试具体功能。
+
+当前适用于一个独立 RED4ext DLL 和一个可用 C++20、Apple clang++、内置 Mac SDK 构建的源码目录（UTF-8，最多 80 个文件、96 KiB）。需要外部库、生成源码、专用游戏地址或自定义构建步骤的项目可能需要人工适配。软件在临时副本上编译。

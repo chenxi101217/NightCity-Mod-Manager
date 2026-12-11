@@ -68,3 +68,13 @@ python3 installer/cp2077_mods.py --profile native port analyze "Example.zip"
 ```
 
 See [release and verification](docs/RELEASE.md) for packaging, tests, limitations and GitHub release steps. Original manager code is distributed under [MIT](LICENSE). Bundled components have [separate notices](licenses/NOTICE.md). Cyberpunk 2077 belongs to CD PROJEKT RED. This is an independent community tool.
+
+## AI-assisted source ports
+
+Select the native Steam game and the original Windows release ZIP. In **Mac ports → AI source porting**, select the matching C++ source directory. **Search GitHub by plugin name** sends the plugin name to GitHub and lists candidate repositories. Check the publisher and release before selecting source.
+
+Use an installed model in LM Studio with its local server on port 1234, or choose DeepSeek, enter your API key and model ID, and explicitly send the request. DeepSeek receives selected C++ sources, headers, bundled redscript and any compiler diagnostics. The key stays in memory for the session and in a private temporary request-header file during transport. Service use may incur charges. [LM Studio API](https://lmstudio.ai/docs/developer/openai-compat/chat-completions) · [DeepSeek API](https://api-docs.deepseek.com/)
+
+Review the proposed diff and choose **Build and verify reviewed changes**. Compilation uses Apple clang++, C++20 and the bundled Mac SDK. A failed compile can be sent back with the current draft by generating again. Successful builds pass arm64, signature, entry-point and loader checks before appearing in `ai-builds/` under the mod source folder. Import the ZIP to preview installation. Gameplay verification requires a separate in-game test.
+
+This workflow currently supports one top-level RED4ext DLL and one self-contained UTF-8 C++ plugin source directory of up to 80 files / 96 KiB. Local headers, `include/` and the bundled SDK are available. Projects requiring external libraries, generated sources, Windows-specific game addresses or custom build steps may require manual porting. The app compiles a temporary copy, and original sources stay intact.

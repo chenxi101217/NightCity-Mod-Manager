@@ -130,6 +130,9 @@ def execute(request, output):
     command, profile = request["command"], request["profile"]
     source = Path(request["source"])
     files = request.get("files", [])
+    if command == "ai-search":
+        import ai_port
+        return ai_port.upstreams(request)
     if command == "scan":
         root = None
         try:
@@ -152,6 +155,13 @@ def execute(request, output):
                                          "lines": output.getvalue().splitlines()},
                     "message": tr("接口分析完成")}
     root = installer.find_game(profile, Path(request["game"]) if request.get("game") else None)
+    if command in ("ai-propose", "ai-build"):
+        import ai_port
+        if profile != "native":
+            raise installer.ModError(tr("请先选择 Steam Mac 原生版。"))
+        if command == "ai-propose":
+            return ai_port.propose(request, root)
+        return ai_port.build(request, root, source)
     if command == "setup-native":
         installer.setup_native(root, source, profile)
         return {"message": output.getvalue().strip().splitlines()[-1], "report": version_report(root, profile),

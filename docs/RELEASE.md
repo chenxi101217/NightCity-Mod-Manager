@@ -1,4 +1,6 @@
-# 3.0.0-beta.5 · Public beta
+# 3.0.0-beta.6 · Public beta
+
+**Beta 6** — AI-assisted C++ source ports with review, compiler diagnostics, native loader checks and optional repository discovery.
 
 **Beta 5** — Register matching Mac releases once, reuse standalone plugins across mods, and package flat archive-only releases.
 
@@ -16,11 +18,15 @@
 
 **Verification** — Temporary game directories cover scanning, language selection, backup and replacement, install, rollback, reset and stale plans. Native launcher dispatch is tested with a substituted process. Local native game checks and a sample dylib loader check are separate from gameplay testing.
 
+## AI port verification
+
+A local LM Studio model ported a small Windows C++ plugin that returns the process ID. After review, the generated source compiled with Apple clang++, passed the native RED4ext checker, and returned the actual host process ID when called. The resulting ZIP installed and rolled back in a disposable game directory. Cloud request formatting and key handling were tested with a simulated response. Live DeepSeek inference and in-game behavior were not tested.
+
 ## Publish on GitHub
 
 1. Put the repository files, including the hidden .github directory, at the root of your GitHub repository. Keep dist outside Git history.
-2. Create a draft release with tag `v3.0.0-beta.5`, title `Night City Mod Manager 3.0.0 Beta 5`, and mark **pre-release**. Use the release notes above.
-3. Attach `NightCity-Mod-Manager-3.0.0-beta.5-arm64.zip` and `SHA256SUMS` from the same build. Verify the ZIP after extraction with `codesign --verify --deep --strict "Night City Mod Manager.app"`.
+2. Create a draft release with tag `v3.0.0-beta.6`, title `Night City Mod Manager 3.0.0 Beta 6`, and mark **pre-release**. Use the release notes above.
+3. Attach `NightCity-Mod-Manager-3.0.0-beta.6-arm64.zip` and `SHA256SUMS` from the same build. Verify the ZIP after extraction with `codesign --verify --deep --strict "Night City Mod Manager.app"`.
 4. CI checks the source on each push or pull request. The manual **Build Mac release** workflow builds, tests and retains the app ZIP and checksum as artifacts.
 
 The distributed beta is ad-hoc signed. A Developer ID identity and Apple notarization are needed for a notarized distribution.

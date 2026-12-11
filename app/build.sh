@@ -16,7 +16,7 @@ swiftc -target arm64-apple-macos26.0 -O -module-cache-path "$work/swift-cache" -
 
 mkdir -p "$apple_dir/MacOS" "$resources/Licenses" "$runtime/bin" "$stdlib/lib-dynload"
 cp "$work/NightCity" "$apple_dir/MacOS/NightCity"
-cp bridge.py "$proj/installer/cp2077_mods.py" "$proj/installer/i18n.py" "$proj/installer/messages.en.json" "$resources/"
+cp bridge.py "$proj/installer/ai_port.py" "$proj/installer/cp2077_mods.py" "$proj/installer/i18n.py" "$proj/installer/messages.en.json" "$resources/"
 cp "$prefix/Resources/Python.app/Contents/MacOS/Python" "$runtime/bin/python3.14"
 cp "$prefix/Python" "$runtime/lib/libpython3.14.dylib"
 python_reference="$(otool -L "$runtime/bin/python3.14" | awk '$1 ~ /^\/opt\/homebrew\/.*\/Python$/ {print $1}')"
@@ -61,10 +61,10 @@ codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"
 /usr/bin/python3 "$proj/scripts/verify_bundle.py" "$app"
 mkdir -p "$proj/dist"
-ditto -c -k --keepParent --norsrc "$app" "$work/NightCity-Mod-Manager-3.0.0-beta.5-arm64.zip"
-mv "$work/NightCity-Mod-Manager-3.0.0-beta.5-arm64.zip" "$proj/dist/"
+ditto -c -k --keepParent --norsrc "$app" "$work/NightCity-Mod-Manager-3.0.0-beta.6-arm64.zip"
+mv "$work/NightCity-Mod-Manager-3.0.0-beta.6-arm64.zip" "$proj/dist/"
 mkdir -p "$proj/dist/Night City Mod Manager.app"
 rsync -a --delete "$app/" "$proj/dist/Night City Mod Manager.app/"
 codesign --verify --deep --strict "$proj/dist/Night City Mod Manager.app"
-(cd "$proj/dist" && shasum -a 256 NightCity-Mod-Manager-3.0.0-beta.5-arm64.zip > SHA256SUMS)
+(cd "$proj/dist" && shasum -a 256 NightCity-Mod-Manager-3.0.0-beta.6-arm64.zip > SHA256SUMS)
 echo "Built $proj/dist"

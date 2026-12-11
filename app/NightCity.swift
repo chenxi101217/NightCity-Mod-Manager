@@ -108,7 +108,15 @@ struct Record: Decodable, Identifiable {
     }
 }
 
+struct AIDraft: Codable {
+    let fingerprint: String
+    let files: [String: String]
+}
+
 struct Reply: Decodable {
+    var repositories: [String]? = nil
+    var aiDraft: AIDraft? = nil
+    var diagnostics: String? = nil
     let ok: Bool
     let message: String
     var path: String? = nil
@@ -133,6 +141,13 @@ struct Request: Encodable {
     var transaction: String? = nil
     var portKit: String? = nil
     var macZip: String? = nil
+    var aiDraft: AIDraft? = nil
+    var aiModel: String? = nil
+    var reviewNote: String? = nil
+    var sourceFolder: String? = nil
+    var provider: String? = nil
+    var apiKey: String? = nil
+    var diagnostics: String? = nil
     var exportPartial = false
     var portAction: String? = nil
     var zip: String? = nil
@@ -223,7 +238,58 @@ final class Model: ObservableObject {
     @Published var customKit: String? {
         didSet { portReply = nil }
     }
-    @Published var portZip: String? = nil
+    @Published var aiProvider = "LM Studio"
+    @Published var aiModel = ""
+    @Published var aiKey = ""
+    @Published var aiReview = ""
+    @Published var aiSource: String? { didSet { clearAI() } }
+    @Published var searchReply: Reply?
+    func searchSource() async {
+        guard busy == nil, let zip = portZip else { return }
+        busy = tr("正在查询 GitHub", "Searching GitHub")
+        var input = request("ai-search")
+        input.zip = zip
+        searchReply = await perform(input)
+        busy = nil
+    }
+    @Published var draftReply: Reply?
+    @Published var buildReply: Reply?
+    @Published var proposalError: String?
+    @Published var portZip: String? = nil { didSet { clearAI() } }
+    func clearAI() {
+        aiReview = ""
+        proposalError = nil
+        searchReply = nil
+        draftReply = nil
+        buildReply = nil
+    }
+    func runAI(build: Bool) async {
+        guard busy == nil, let zip = portZip, let folder = aiSource else { return }
+        var input = request(build ? "ai-build" : "ai-propose")
+        input.zip = zip
+        input.sourceFolder = folder
+        input.aiDraft = draftReply?.aiDraft
+        if build {
+            busy = tr("正在编译并检查插件", "Compiling and checking plugin")
+            buildReply = await perform(input)
+        } else {
+            busy = tr("正在生成源码修改草稿", "Preparing source changes")
+            input.reviewNote = aiReview
+            input.provider = aiProvider
+            input.aiModel = aiModel
+            input.apiKey = aiProvider == "DeepSeek" ? aiKey : nil
+            input.diagnostics = buildReply?.diagnostics
+            let answer = await perform(input)
+            if answer.ok {
+                draftReply = answer
+                buildReply = nil
+                proposalError = nil
+            } else {
+                proposalError = answer.message
+            }
+        }
+        busy = nil
+    }
     @Published var portReply: Reply? = nil
     private var started = false
 
@@ -260,6 +326,7 @@ final class Model: ObservableObject {
 
     func setProfile(_ value: Profile) async {
         guard profile != value else { return }
+        clearAI()
         profile = value
         game = UserDefaults.standard.string(forKey: "game-\(value.rawValue)")
         required.removeAll()
@@ -267,6 +334,7 @@ final class Model: ObservableObject {
     }
 
     func setGame(_ value: String?) async {
+        clearAI()
         game = value
         await checkGame()
     }
@@ -888,6 +956,7 @@ struct InstallerView: View {
                     .buttonStyle(.borderedProminent).tint(accent)
                     .disabled(model.busy != nil || model.portZip == nil)
             }
+            if model.profile == .native { aiDetails }
             if let result = model.portReply?.port {
                 if let code = result.code, result.action == "analyze" {
                     Label(code == 0 ? tr("接口检查完成", "Interface check complete")
@@ -932,6 +1001,78 @@ struct InstallerView: View {
                     }
                 }.disabled(model.busy != nil)
             }
+        }
+    }
+
+    private var aiDetails: some View {
+        DisclosureGroup(tr("AI 源码移植", "AI source porting")) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(tr("选择上方的 Windows Mod ZIP，再选择该版本的 C++ 插件源码。", "Select the Windows mod ZIP above, then choose its matching C++ plugin source."))
+                Button(tr("用插件名搜索 GitHub 源码", "Search GitHub by plugin name")) {
+                    Task { await model.searchSource() }
+                }.disabled(model.portZip == nil)
+                if let search = model.searchReply {
+                    Text(search.message)
+                    ForEach(search.repositories ?? [], id: \.self) { repo in
+                        if let url = URL(string: "https://github.com/" + repo) { Link(repo, destination: url) }
+                    }
+                }
+                HStack {
+                    Button(tr("选择源码目录…", "Choose source folder…")) {
+                        let picker = NSOpenPanel()
+                        picker.canChooseFiles = false
+                        picker.canChooseDirectories = true
+                        if picker.runModal() == .OK { model.aiSource = picker.url?.path }
+                    }
+                    if let folder = model.aiSource { Text(URL(fileURLWithPath: folder).lastPathComponent).help(folder) }
+                }
+                Picker(tr("模型服务", "Provider"), selection: $model.aiProvider) {
+                    Text("LM Studio").tag("LM Studio")
+                    Text("DeepSeek").tag("DeepSeek")
+                }.onChange(of: model.aiProvider) { _, provider in
+                    model.aiModel = provider == "DeepSeek" ? "deepseek-flash" : ""
+                    model.clearAI()
+                }
+                TextField(tr("模型 ID", "Model ID"), text: $model.aiModel).textFieldStyle(.roundedBorder)
+                if model.aiProvider == "DeepSeek" {
+                    SecureField("DeepSeek API Key", text: $model.aiKey).textFieldStyle(.roundedBorder)
+                    Text(tr("点击发送会把所选目录内的 C++ 源文件、头文件、包内脚本和当前诊断提交给 DeepSeek，按你的 API 账户计费。", "Sending submits the selected C++ sources, headers, packaged scripts and current diagnostics to DeepSeek using your API account."))
+                } else {
+                    Text(tr("在 LM Studio 启动本地服务器（端口 1234），输入已安装的模型 ID。", "Start the LM Studio local server on port 1234 and enter an installed model ID."))
+                }
+                TextField(tr("审阅意见（可选，会提交给模型）", "Review feedback (optional, sent to model)"), text: $model.aiReview).textFieldStyle(.roundedBorder)
+                Button(model.aiProvider == "DeepSeek" ? tr("发送给 DeepSeek 并生成草稿", "Send to DeepSeek and draft changes") : tr("用本机模型生成草稿", "Draft with local model")) {
+                    Task { await model.runAI(build: false) }
+                }.disabled(model.portZip == nil || model.aiSource == nil || model.aiModel.isEmpty ||
+                           (model.aiProvider == "DeepSeek" && model.aiKey.isEmpty))
+                if let error = model.proposalError {
+                    Text(error).foregroundStyle(Color.orange).textSelection(.enabled)
+                }
+                if let draft = model.draftReply {
+                    Text(draft.message).textSelection(.enabled)
+                    if draft.aiDraft != nil {
+                        ScrollView {
+                            Text(verbatim: draft.details?.joined(separator: "\n") ?? "")
+                                .font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }.frame(height: 160)
+                        Button(tr("已审阅修改，编译并验证", "Build and verify reviewed changes")) {
+                            Task { await model.runAI(build: true) }
+                        }
+                    }
+                }
+                if let result = model.buildReply {
+                    Text(result.message).textSelection(.enabled)
+                    if let diagnostics = result.diagnostics {
+                        Text(verbatim: diagnostics).font(.caption).textSelection(.enabled)
+                    }
+                    if result.ok, let path = result.path {
+                        Button(tr("在 Finder 显示安装包", "Reveal package in Finder")) {
+                            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+                        }
+                    }
+                }
+            }.padding(.top, 6).disabled(model.busy != nil)
         }
     }
 
