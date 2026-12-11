@@ -1,4 +1,6 @@
 """AI drafts are bound to their inputs and cannot edit outside the source snapshot."""
+import os
+os.environ.setdefault("NIGHTCITY_LANG", "zh")  # deterministic messages, independent of import order
 from pathlib import Path
 import sys
 import tempfile

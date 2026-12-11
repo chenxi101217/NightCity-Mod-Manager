@@ -217,7 +217,7 @@ class InstallerTest(unittest.TestCase):
         folder = self.source / "native-setup"
         folder.mkdir()
         (folder / "redscript-v0.5.32-macos.zip").write_bytes(b"wrong")
-        self.assertIn("checksum", self.call("setup-native", profile="native")["message"])
+        self.assertIn("SHA-256", self.call("setup-native", profile="native")["message"])
         self.assertEqual(binary.read_bytes(), original)
         self.assertFalse((self.game / mods.STATE).exists())
 

@@ -11,6 +11,14 @@ runtime="$resources/Runtime"
 stdlib="$runtime/lib/python3.14"
 prefix="$(/opt/homebrew/bin/python3.14 -c 'import sys;print(sys.prefix)')"
 
+version=$(/usr/libexec/PlistBuddy -c 'Print :NightCityReleaseVersion' "$proj/app/Info.plist")
+short=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$proj/app/Info.plist")
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[1-9][0-9]*)?$ && "${version%%-*}" == "$short" ]] || {
+  echo "Inconsistent release metadata in Info.plist" >&2
+  exit 1
+}
+artifact="NightCity-Mod-Manager-${version}-arm64.zip"
+
 cd "$proj/app"
 swiftc -target arm64-apple-macos26.0 -O -module-cache-path "$work/swift-cache" -parse-as-library NightCity.swift -o "$work/NightCity"
 
@@ -51,8 +59,9 @@ for module in "$stdlib"/lib-dynload/_decimal*.so "$stdlib"/lib-dynload/_lzma*.so
 done
 cp Info.plist "$apple_dir/"
 
-mkdir -p "$resources/port-kit"
-rsync -a --exclude build --exclude .DS_Store "$proj/port-kit/" "$resources/port-kit/"
+mkdir -p "$resources/port-kit/ports"
+rsync -a --exclude .DS_Store "$proj/port-kit/sdk" "$resources/port-kit/"
+rsync -a --exclude build --exclude .DS_Store "$proj/port-kit/ports/nightcitycheck" "$resources/port-kit/ports/"
 
 for member in "$runtime/lib/"*.dylib "$stdlib/lib-dynload/"*.so "$runtime/bin/python3.14"; do
   codesign --force --sign - "$member" >/dev/null
@@ -61,10 +70,10 @@ codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"
 /usr/bin/python3 "$proj/scripts/verify_bundle.py" "$app"
 mkdir -p "$proj/dist"
-ditto -c -k --keepParent --norsrc "$app" "$work/NightCity-Mod-Manager-3.0.0-beta.6-arm64.zip"
-mv "$work/NightCity-Mod-Manager-3.0.0-beta.6-arm64.zip" "$proj/dist/"
+ditto -c -k --keepParent --norsrc "$app" "$work/$artifact"
+mv "$work/$artifact" "$proj/dist/"
 mkdir -p "$proj/dist/Night City Mod Manager.app"
 rsync -a --delete "$app/" "$proj/dist/Night City Mod Manager.app/"
 codesign --verify --deep --strict "$proj/dist/Night City Mod Manager.app"
-(cd "$proj/dist" && shasum -a 256 NightCity-Mod-Manager-3.0.0-beta.6-arm64.zip > SHA256SUMS)
+(cd "$proj/dist" && shasum -a 256 "$artifact" > SHA256SUMS)
 echo "Built $proj/dist"

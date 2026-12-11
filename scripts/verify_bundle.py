@@ -4,7 +4,20 @@ import subprocess
 import sys
 
 bundle = Path(sys.argv[1]).resolve()
-runtime = bundle / "Contents/Resources/Runtime"
+resources = bundle / "Contents/Resources"
+for relative in ("Runtime/bin/python3.14", "bridge.py", "ai_port.py", "cp2077_mods.py",
+                 "i18n.py", "messages.en.json", "en.lproj/InfoPlist.strings",
+                 "zh-Hans.lproj/InfoPlist.strings", "Licenses/LICENSE", "Licenses/NOTICE.md",
+                 "Licenses/RED4ext-third-party.md", "Licenses/Python.txt", "Licenses/mpdecimal.txt",
+                 "Licenses/xz-COPYING.txt", "Licenses/xz-0BSD.txt", "Licenses/zstd.txt",
+                 "port-kit/ports/nightcitycheck/manifest.json",
+                 "port-kit/ports/nightcitycheck/source/Check.cpp"):
+    if not (resources / relative).is_file():
+        raise SystemExit(f"Missing app resource: {relative}")
+if {p.name for p in (resources / "port-kit/ports").iterdir()} != {"nightcitycheck"}:
+    raise SystemExit("Unexpected contents in the distributed port kit")
+if not (resources / "port-kit/sdk/include/RED4ext/RED4ext.hpp").is_file():
+    raise SystemExit("Missing RED4ext SDK headers")
 checked = 0
 for binary in bundle.rglob("*"):
     if binary.suffix not in {".so", ".dylib"} and binary.name not in {"NightCity", "python3.14"}:

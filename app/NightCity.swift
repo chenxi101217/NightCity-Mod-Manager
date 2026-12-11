@@ -11,6 +11,22 @@ private func tr(_ chinese: String, _ english: String) -> String {
     preferredLanguage() == "zh" ? chinese : english
 }
 
+/// Lines in an analysis/compatibility report that need the user's attention.
+private func reportLineNeedsAttention(_ line: String) -> Bool {
+    let markers = ["✗", "结论", "Result", "Verdict", "注意", "Note",
+                   "新增", "Added", "移除", "Removed", "变化", "Changed"]
+    return markers.contains { line.contains($0) }
+}
+
+private var appVersionLabel: String {
+    let version = Bundle.main.object(forInfoDictionaryKey: "NightCityReleaseVersion") as? String
+        ?? Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+    return "Cyberpunk 2077 · \(version)"
+}
+
+private func listSeparator() -> String { tr("、", ", ") }
+private func errorSeparator() -> String { tr("；", "; ") }
+
 private let appName = "Night City Mod Manager"
 private let accent = Color(red: 0.61, green: 0.94, blue: 0.80)
 private let windowBackground = Color(red: 0.066, green: 0.083, blue: 0.104)
@@ -94,6 +110,12 @@ struct Change: Codable, Identifiable {
     var id: String { path }
 }
 
+struct FrameworkState: Decodable {
+    let installed: [String]
+    let missing: [String]
+    let tracked: Bool
+}
+
 struct Record: Decodable, Identifiable {
     let id, status, date: String
     let count: Int
@@ -114,12 +136,15 @@ struct AIDraft: Codable {
 }
 
 struct Reply: Decodable {
+    var models: [String]? = nil
     var repositories: [String]? = nil
     var aiDraft: AIDraft? = nil
     var diagnostics: String? = nil
     let ok: Bool
     let message: String
     var path: String? = nil
+    var portProject: String? = nil
+    var blockers: [String]? = nil
     var packages: [Package]? = nil
     var order: [String]? = nil
     var changes: [Change]? = nil
@@ -129,6 +154,8 @@ struct Reply: Decodable {
     var status: [String]? = nil
     var warnings: [String]? = nil
     var port: PortReport? = nil
+    var frameworks: FrameworkState? = nil
+    var conflict: Bool? = nil
 }
 
 struct Request: Encodable {
@@ -152,10 +179,50 @@ struct Request: Encodable {
     var portAction: String? = nil
     var zip: String? = nil
     var output: String? = nil
+    var project: String? = nil
+    var plugin: String? = nil
+    var endpoint: String? = nil
+    var trustManifest: Bool? = nil
+    var takeover: Bool? = nil
+}
+
+final class Cancellation: @unchecked Sendable {
+    private let lock = NSLock()
+    private var process: Process?
+    private var isCancelled = false
+
+    func attach(_ running: Process) {
+        lock.lock()
+        process = running
+        let cancelled = isCancelled
+        lock.unlock()
+        if cancelled && running.isRunning { running.terminate() }
+    }
+
+    func cancel() {
+        lock.lock()
+        isCancelled = true
+        let running = process
+        lock.unlock()
+        if let running, running.isRunning { running.terminate() }
+    }
+
+    func reset() {
+        lock.lock()
+        process = nil
+        isCancelled = false
+        lock.unlock()
+    }
+
+    var cancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return isCancelled
+    }
 }
 
 enum Backend {
-    static func call(_ request: Request) -> Reply {
+    static func call(_ request: Request, cancellation: Cancellation? = nil) -> Reply {
         do {
             guard let resources = Bundle.main.resourceURL else {
                 return Reply(ok: false, message: tr("应用资源缺失，请重新解压 App。", "App resources are missing. Extract the release archive again."))
@@ -174,17 +241,26 @@ enum Backend {
             process.environment = env
             let input = Pipe()
             let output = Pipe()
+            let errors = Pipe()
             process.standardInput = input
             process.standardOutput = output
-            process.standardError = output
+            process.standardError = errors  // keep stderr away from the JSON stream
             let payload = try JSONEncoder().encode(request)
             try process.run()
+            cancellation?.attach(process)
             try input.fileHandleForWriting.write(contentsOf: payload)
             try input.fileHandleForWriting.close()
             let data = output.fileHandleForReading.readDataToEndOfFile()
+            let errorData = errors.fileHandleForReading.readDataToEndOfFile()
             process.waitUntilExit()
+            let errorText = String(decoding: errorData, as: UTF8.self)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if cancellation?.cancelled == true && process.terminationReason == .uncaughtSignal {
+                return Reply(ok: false, message: tr("已取消操作", "Operation cancelled"))
+            }
             guard process.terminationStatus == 0 else {
-                return Reply(ok: false, message: String(decoding: data, as: UTF8.self)
+                let detail = errorText.isEmpty ? String(decoding: data, as: UTF8.self) : errorText
+                return Reply(ok: false, message: String(detail.suffix(800))
                     .trimmingCharacters(in: .whitespacesAndNewlines))
             }
             return try JSONDecoder().decode(Reply.self, from: data)
@@ -222,9 +298,16 @@ final class Model: ObservableObject {
     @Published var records: [Record] = []
     @Published var busy: String? = nil
     @Published var feedback: Reply? = nil
+    @Published var frameworkState: FrameworkState? = nil
+    @Published var setupConflict: Reply? = nil
+    @Published var cancelEnabled = false
+    @Published var aiConsent = UserDefaults.standard.bool(forKey: "ai-consent")
+    @Published var pendingAIConsent: String? = nil
+    let cancellation = Cancellation()
     @Published var showRequirements = false
     @Published var showFrameworkPackages = false
     @Published var confirmInstall = false
+    private(set) var retryTrustedManifest = false
     @Published var confirmSetup = false
     @Published var confirmPlay = false
     @Published var confirmReset = false
@@ -241,6 +324,85 @@ final class Model: ObservableObject {
     @Published var aiProvider = "LM Studio"
     @Published var aiModel = ""
     @Published var aiKey = ""
+    @Published var aiEndpoint = ""
+    @Published var aiModels: [String] = []
+    @Published var portOutput: String? = nil {
+        didSet { UserDefaults.standard.set(portOutput, forKey: "port-output") }
+    }
+    @Published var lastPortProject: String? = nil {
+        didSet { UserDefaults.standard.set(lastPortProject, forKey: "last-port-project") }
+    }
+    @Published var portActionReply: Reply?
+    static let customProvider = "自定义（OpenAI 兼容）"
+
+    var setupIsReconfigure: Bool {
+        guard let state = frameworkState else { return false }
+        return state.missing.isEmpty && !state.installed.isEmpty
+    }
+
+    var endpointValid: Bool {
+        let trimmed = aiEndpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: trimmed), let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https", url.host != nil else { return false }
+        return true
+    }
+
+    var customEndpointReady: Bool {
+        aiProvider != Self.customProvider || endpointValid
+    }
+
+    func choosePortOutput() {
+        let picker = NSOpenPanel()
+        picker.canChooseDirectories = true
+        picker.canChooseFiles = false
+        picker.canCreateDirectories = true
+        picker.message = tr("选择移植项目与 Mac 安装包的保存位置。", "Choose where port projects and Mac packages are saved.")
+        if picker.runModal() == .OK, let url = picker.url { portOutput = url.path }
+    }
+
+    func importPort(_ path: String) async {
+        guard busy == nil else { return }
+        busy = tr("正在导入移植项目", "Importing port project")
+        var input = request("port")
+        input.portAction = "import"
+        input.zip = path
+        let answer = await perform(input)
+        portActionReply = answer
+        if answer.ok, let project = answer.path, !project.isEmpty {
+            lastPortProject = project
+        }
+        busy = nil
+    }
+
+    func exportPort() async {
+        guard busy == nil, let project = lastPortProject else { return }
+        busy = tr("正在导出移植项目", "Exporting port project")
+        var input = request("port")
+        input.portAction = "export"
+        input.project = project
+        input.output = portOutput
+        portActionReply = await perform(input)
+        busy = nil
+    }
+
+    func fetchModels() async {
+        guard busy == nil else { return }
+        busy = tr("正在获取模型列表", "Fetching models")
+        var input = request("ai-models")
+        input.provider = aiProvider
+        input.apiKey = aiProvider == "DeepSeek" || aiProvider == Self.customProvider ? aiKey : nil
+        input.endpoint = aiProvider == Self.customProvider
+            ? aiEndpoint.trimmingCharacters(in: .whitespacesAndNewlines) : nil
+        let answer = await perform(input)
+        if let models = answer.models, !models.isEmpty {
+            aiModels = models
+            if !models.contains(aiModel) { aiModel = models[0] }
+            proposalError = nil
+        } else {
+            proposalError = answer.message
+        }
+        busy = nil
+    }
     @Published var aiReview = ""
     @Published var aiSource: String? { didSet { clearAI() } }
     @Published var searchReply: Reply?
@@ -254,14 +416,66 @@ final class Model: ObservableObject {
     }
     @Published var draftReply: Reply?
     @Published var buildReply: Reply?
+    @Published var generateReply: Reply?
     @Published var proposalError: String?
     @Published var portZip: String? = nil { didSet { clearAI() } }
     func clearAI() {
-        aiReview = ""
         proposalError = nil
         searchReply = nil
         draftReply = nil
         buildReply = nil
+        generateReply = nil
+    }
+    func requestAI(_ action: String) {
+        guard busy == nil else { return }
+        if aiConsent {
+            dispatchAI(action)
+        } else {
+            pendingAIConsent = action
+        }
+    }
+
+    func grantAIConsent() {
+        aiConsent = true
+        UserDefaults.standard.set(true, forKey: "ai-consent")
+        let action = pendingAIConsent
+        pendingAIConsent = nil
+        if let action { dispatchAI(action) }
+    }
+
+    private func dispatchAI(_ action: String) {
+        switch action {
+        case "draft": Task { await runAI(build: false) }
+        case "generate": Task { await runGenerate() }
+        default: break
+        }
+    }
+
+    func saveEndpoint() {
+        UserDefaults.standard.set(aiEndpoint, forKey: "ai-endpoint")
+    }
+
+    func runGenerate() async {
+        guard busy == nil, let zip = portZip else { return }
+        busy = tr("正在生成移植并编译（可能需要几分钟）", "Generating the port and compiling (may take minutes)")
+        var input = request("ai-generate")
+        input.zip = zip
+        input.provider = aiProvider
+        input.aiModel = aiModel
+        input.apiKey = aiProvider == "DeepSeek" ? aiKey : (aiProvider == Self.customProvider ? aiKey : nil)
+        input.endpoint = aiProvider == Self.customProvider
+            ? aiEndpoint.trimmingCharacters(in: .whitespacesAndNewlines) : nil
+        input.reviewNote = aiReview
+        input.output = portOutput
+        let answer = await perform(input)
+        generateReply = answer
+        if answer.ok {
+            lastPortProject = answer.portProject
+            proposalError = nil
+        } else {
+            proposalError = answer.message
+        }
+        busy = nil
     }
     func runAI(build: Bool) async {
         guard busy == nil, let zip = portZip, let folder = aiSource else { return }
@@ -277,7 +491,9 @@ final class Model: ObservableObject {
             input.reviewNote = aiReview
             input.provider = aiProvider
             input.aiModel = aiModel
-            input.apiKey = aiProvider == "DeepSeek" ? aiKey : nil
+            input.apiKey = aiProvider == "DeepSeek" ? aiKey : (aiProvider == Self.customProvider ? aiKey : nil)
+            input.endpoint = aiProvider == Self.customProvider
+            ? aiEndpoint.trimmingCharacters(in: .whitespacesAndNewlines) : nil
             input.diagnostics = buildReply?.diagnostics
             let answer = await perform(input)
             if answer.ok {
@@ -300,22 +516,54 @@ final class Model: ObservableObject {
         game = store.string(forKey: "game-\(savedProfile.rawValue)")
         source = store.string(forKey: "source")
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents/CyberpunkMods").path
+        portOutput = store.string(forKey: "port-output")
+        aiEndpoint = store.string(forKey: "ai-endpoint") ?? ""
+        lastPortProject = store.string(forKey: "last-port-project")
     }
 
     var activeChanges: [Change] { preview?.changes ?? [] }
 
-    func perform(_ request: Request) async -> Reply {
-        await Task.detached(priority: .userInitiated) { Backend.call(request) }.value
+    func perform(_ request: Request, cancellable: Bool = true) async -> Reply {
+        cancellation.reset()
+        cancelEnabled = cancellable
+        let token = cancellation
+        let reply = await Task.detached(priority: .userInitiated) {
+            Backend.call(request, cancellation: token)
+        }.value
+        cancelEnabled = false
+        return reply
+    }
+
+    func cancelCurrent() {
+        cancelEnabled = false
+        cancellation.cancel()
     }
 
     func request(_ command: String) -> Request {
-        Request(command: command, profile: profile.rawValue, source: source, game: game, portKit: command == "port" ? customKit : nil)
+        let kitCommands = ["port", "ai-generate", "ai-propose", "ai-build"]
+        return Request(command: command, profile: profile.rawValue, source: source, game: game,
+                       portKit: kitCommands.contains(command) ? customKit : nil)
     }
 
     func start() async {
         guard !started else { return }
         started = true
         await checkGame()
+    }
+
+    func refreshForLanguage() async {
+        clearReplies()
+        await checkGame(preserveUI: true)
+    }
+
+    func clearReplies() {
+        draftReply = nil
+        buildReply = nil
+        generateReply = nil
+        searchReply = nil
+        portReply = nil
+        portActionReply = nil
+        proposalError = nil
     }
 
     func resetPreview() {
@@ -339,14 +587,17 @@ final class Model: ObservableObject {
         await checkGame()
     }
 
-    func checkGame() async {
+    func checkGame(preserveUI: Bool = false) async {
         guard busy == nil else { return }
-        resetPreview()
-        detail = .doctor
+        if !preserveUI {
+            resetPreview()
+            detail = .doctor
+        }
         busy = tr("正在检查游戏", "Checking game files")
         let answer = await perform(request("doctor"))
         doctor = answer
         records = answer.history ?? []
+        frameworkState = answer.frameworks ?? frameworkState
         busy = nil
         await scan(switchToPreview: false, keepFeedback: true)
     }
@@ -355,6 +606,7 @@ final class Model: ObservableObject {
         guard busy == nil else { return }
         busy = tr("正在刷新更新状态", "Checking update status")
         let answer = await perform(request("status"))
+        frameworkState = answer.frameworks ?? frameworkState
         feedback = answer
         if let lines = answer.status { doctor?.status = lines }
         if let report = answer.report { doctor?.report = report }
@@ -362,23 +614,30 @@ final class Model: ObservableObject {
         busy = nil
     }
 
-    func setupNative() async {
+    func setupNative(takeover: Bool = false, trustManifest: Bool = false) async {
         guard busy == nil else { return }
         resetPreview()
-        busy = tr("正在校验并配置 Mac 前置", "Verifying and installing Mac frameworks")
-        let answer = await perform(request("setup-native"))
+        busy = tr("正在配置 Mac 前置（首次会下载前置包，网络慢时可稍后重试或离线放置前置 ZIP）",
+                  "Installing Mac frameworks (first time downloads the packages; slow networks can retry later or use offline ZIPs)")
+        var input = request("setup-native")
+        retryTrustedManifest = trustManifest
+        input.trustManifest = trustManifest
+        if takeover { input.takeover = true }
+        let answer = await perform(input)
         busy = nil
         if answer.ok { await checkGame() }
+        if answer.conflict == true { setupConflict = answer }
         feedback = answer
     }
 
     func resetAll() async {
         guard busy == nil else { return }
         busy = tr("正在回退全部安装", "Rolling back all installations")
-        let answer = await perform(request("reset"))
+        let answer = await perform(request("reset"), cancellable: false)
         resetPreview()
         feedback = answer
         records = answer.history ?? records
+        frameworkState = answer.frameworks ?? frameworkState
         busy = nil
         if answer.ok {
             await checkGame()
@@ -388,9 +647,23 @@ final class Model: ObservableObject {
 
     func analyzePort() async {
         guard busy == nil, let zip = portZip else { return }
+        portReply = nil
+        portActionReply = nil
         busy = tr("正在分析接口差异", "Comparing native interfaces")
         var input = request("port")
         input.portAction = "analyze"
+        input.zip = zip
+        portReply = await perform(input)
+        busy = nil
+    }
+
+    func classifyPort() async {
+        guard busy == nil, let zip = portZip else { return }
+        portReply = nil
+        portActionReply = nil
+        busy = tr("正在识别 Mod 类型", "Classifying mod")
+        var input = request("port")
+        input.portAction = "classify"
         input.zip = zip
         portReply = await perform(input)
         busy = nil
@@ -414,6 +687,7 @@ final class Model: ObservableObject {
         input.portAction = "package"
         input.exportPartial = exportPartial
         input.zip = zip
+        input.output = portOutput
         portReply = await perform(input)
         busy = nil
         if portReply?.ok == true {
@@ -457,9 +731,10 @@ final class Model: ObservableObject {
         input.required = required.sorted()
         input.replace = replace
         input.expected = activeChanges
-        let answer = await perform(input)
+        let answer = await perform(input, cancellable: false)
         if answer.ok {
             records = answer.history ?? records
+            frameworkState = answer.frameworks ?? frameworkState
             preview = nil
             detail = .history
         }
@@ -473,10 +748,11 @@ final class Model: ObservableObject {
         busy = tr("正在回退所选安装", "Rolling back installation")
         var input = request("rollback")
         input.transaction = record.id
-        let answer = await perform(input)
+        let answer = await perform(input, cancellable: false)
         resetPreview()
         feedback = answer
         records = answer.history ?? records
+        frameworkState = answer.frameworks ?? frameworkState
         busy = nil
         if answer.ok { await scan(switchToPreview: false, keepFeedback: true) }
     }
@@ -484,7 +760,7 @@ final class Model: ObservableObject {
     func play() async {
         guard busy == nil, doctor?.ok == true else { return }
         busy = tr("正在启动或运行游戏", "Launching game")
-        feedback = await perform(request("play"))
+        feedback = await perform(request("play"), cancellable: false)
         busy = nil
     }
 }
@@ -522,11 +798,43 @@ struct InstallerView: View {
                  ? tr("将写入 \(model.activeChanges.count) 个文件。请先关闭游戏和 Vortex。", "This will write \(model.activeChanges.count) files. Quit the game and Vortex first.")
                  : tr("将写入 \(model.activeChanges.count) 个文件，其中 \(count) 个已有文件会先备份再替换。请先关闭游戏和 Vortex。", "This will write \(model.activeChanges.count) files, including \(count) existing files that will be backed up before replacement. Quit the game and Vortex first."))
         }
-        .alert(tr("首次配置 Mac 前置？", "Set up Mac frameworks?"), isPresented: $model.confirmSetup) {
+        .alert(model.setupIsReconfigure
+               ? tr("重新配置 Mac 前置？", "Reconfigure Mac frameworks?")
+               : tr("首次配置 Mac 前置？", "Set up Mac frameworks?"),
+               isPresented: $model.confirmSetup) {
             Button(tr("取消", "Cancel"), role: .cancel) {}
-            Button(tr("配置前置", "Set up frameworks")) { Task { await model.setupNative() } }
+            if FileManager.default.fileExists(atPath: URL(fileURLWithPath: model.source)
+                .appendingPathComponent("native-setup/manifest.json").path) {
+                Button(tr("信任本地清单并运行其安装脚本", "Trust local manifest and run its installer")) {
+                    Task { await model.setupNative(trustManifest: true) }
+                }
+            }
+            Button(model.setupIsReconfigure
+                   ? tr("重新配置", "Reconfigure")
+                   : tr("配置前置", "Set up frameworks")) { Task { await model.setupNative() } }
         } message: {
-            Text(tr("请先退出游戏。管理器会从 GitHub 获取并校验 redscript 和 RED4ext（含 ArchiveXL、TweakXL、Codeware），备份并重新签名游戏程序。可在安装记录中回退。", "Quit the game first. The manager downloads and verifies redscript and RED4ext, including ArchiveXL, TweakXL and Codeware. It backs up and re-signs the game executable. You can undo setup in History."))
+            Text(tr("请先退出游戏。管理器会从 GitHub 获取并校验 redscript 和 RED4ext（含 ArchiveXL、TweakXL、Codeware），备份并重新签名游戏程序。已存在的前置会先备份再替换，完成后可在安装记录中回退到旧前置。",
+                    "Quit the game first. The manager downloads and verifies redscript and RED4ext, including ArchiveXL, TweakXL and Codeware, then backs up and re-signs the game executable. Existing frameworks are backed up before replacement, so History can restore the previous ones."))
+        }
+        .alert(tr("使用 AI 功能？（实验性）", "Use AI features? (experimental)"),
+               isPresented: Binding(get: { model.pendingAIConsent != nil },
+                                     set: { if !$0 { model.pendingAIConsent = nil } })) {
+            Button(tr("取消", "Cancel"), role: .cancel) { model.pendingAIConsent = nil }
+            Button(tr("同意并继续", "Agree and continue")) { model.grantAIConsent() }
+        } message: {
+            Text(tr("所选项目材料会直接发送给你配置的模型服务（本机 LM Studio、DeepSeek 或自定义服务），费用与隐私以其条款为准；API Key 不存入偏好设置。发送请求时会写入临时请求头文件，请求结束后清理。生成结果是实验性的，安装前请审阅源码。",
+                    "Selected project material is sent directly to the model service you configured (local LM Studio, DeepSeek, or a custom service); billing and privacy follow its terms, and the app uses a temporary header file for the API key during transport and removes it after the request. Generated results are experimental — review the source before installing."))
+        }
+        .alert(tr("接管现有前置？", "Adopt existing frameworks?"),
+               isPresented: Binding(get: { model.setupConflict != nil },
+                                     set: { if !$0 { model.setupConflict = nil } })) {
+            Button(tr("取消", "Cancel"), role: .cancel) { model.setupConflict = nil }
+            Button(tr("接管并替换", "Adopt and replace")) {
+                model.setupConflict = nil
+                Task { await model.setupNative(takeover: true, trustManifest: model.retryTrustedManifest) }
+            }
+        } message: {
+            Text(model.setupConflict?.message ?? "")
         }
         .alert(tr("启动游戏？", "Launch the game?"), isPresented: $model.confirmPlay) {
             Button(tr("取消", "Cancel"), role: .cancel) {}
@@ -567,20 +875,26 @@ struct InstallerView: View {
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(appName).font(.system(size: 21, weight: .semibold))
-                Text("Cyberpunk 2077 · 3.0 Beta").font(.subheadline).foregroundStyle(.secondary)
+                Text(appVersionLabel).font(.subheadline).foregroundStyle(.secondary)
             }
             Spacer()
             Picker("Language / 语言", selection: Binding(get: { model.language }, set: { language in
                 model.language = language
-                model.portReply = nil
-                Task { await model.checkGame() }
+                Task { await model.refreshForLanguage() }
             })) {
                 Text("English").tag("en")
                 Text("简体中文").tag("zh")
             }
             .labelsHidden().fixedSize().disabled(model.busy != nil)
+            .accessibilityLabel(tr("界面语言", "Interface language"))
             Label(headerStatus, systemImage: headerIcon)
                 .font(.subheadline).foregroundStyle(headerColor)
+            if model.busy != nil && model.cancelEnabled {
+                Button(tr("取消", "Cancel")) { model.cancelCurrent() }
+                    .buttonStyle(.link)
+                    .help(tr("中止当前操作（已完成的部分会保留或可回退）。",
+                             "Stop the current operation (finished parts are kept or can be rolled back)."))
+            }
             Button(tr("检查游戏", "Check game")) { Task { await model.checkGame() } }
                 .disabled(model.busy != nil)
         }
@@ -632,8 +946,12 @@ struct InstallerView: View {
                         }
                     }
                     if model.profile == .native {
-                        Button(tr("首次配置 Mac 前置", "Set up Mac frameworks")) { model.confirmSetup = true }
-                            .disabled(model.busy != nil)
+                        Button(model.setupIsReconfigure
+                               ? tr("重新配置 Mac 前置（游戏更新后用）", "Reconfigure Mac frameworks (after a game update)")
+                               : tr("首次配置 Mac 前置", "Set up Mac frameworks")) {
+                            model.confirmSetup = true
+                        }
+                        .disabled(model.busy != nil)
                         Link(tr("前置安装说明", "Framework installation guide"),
                              destination: URL(string: "https://github.com/codeman101/RED4ext-macos/blob/main/docs/INSTALL_MACOS.md")!)
                     }
@@ -659,7 +977,7 @@ struct InstallerView: View {
                             .font(.subheadline).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     } else {
-                        Text(selectedNeeds.map(frameworkName).joined(separator: "、"))
+                        Text(selectedNeeds.map(frameworkName).joined(separator: listSeparator()))
                             .font(.subheadline.weight(.semibold))
                             .fixedSize(horizontal: false, vertical: true)
                         Text(tr("这些前置会由对应的前置包自动满足并按顺序安装；", "Required frameworks are installed in dependency order.")
@@ -868,7 +1186,7 @@ struct InstallerView: View {
                           : package.state == "updatable"
                           ? tr("部分文件已存在但内容不同，安装时需选择“备份并替换”。", "Some files differ or are missing. Preview the changes before installing.")
                           : package.state == "invalid"
-                          ? package.errors.joined(separator: "；")
+                          ? package.errors.joined(separator: errorSeparator())
                           : tr("尚未安装到游戏目录。", "No files found in the game directory."))
             }
         }
@@ -876,11 +1194,11 @@ struct InstallerView: View {
     }
 
     private func packageCaption(_ package: Package) -> String {
-        if !package.errors.isEmpty { return package.errors.joined(separator: "；") }
+        if !package.errors.isEmpty { return package.errors.joined(separator: errorSeparator()) }
         if !package.needs.isEmpty {
             return tr("识别到的前置 · ", "Requires · ") + package.needs.map { key in
                 frameworks.first { $0.0 == key }?.1 ?? key
-            }.joined(separator: "、")
+            }.joined(separator: listSeparator())
         }
         return package.isFramework ? tr("前置 ZIP", "Framework ZIP") : tr("ZIP 安装包", "Mod ZIP")
     }
@@ -921,6 +1239,20 @@ struct InstallerView: View {
             ForEach(Array((result.details ?? []).enumerated()), id: \.offset) { _, line in
                 Text(line).font(.subheadline).foregroundStyle(.secondary).textSelection(.enabled)
             }
+            if model.profile == .native {
+                if let state = model.frameworkState, !state.missing.isEmpty {
+                    Label(tr("缺少 Mac 前置：\(state.missing.map(frameworkName).joined(separator: listSeparator()))",
+                             "Missing Mac frameworks: \(state.missing.map(frameworkName).joined(separator: ", "))"),
+                          systemImage: "exclamationmark.triangle")
+                        .font(.subheadline).foregroundStyle(Color.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Button(model.setupIsReconfigure
+                       ? tr("重新配置 Mac 前置", "Reconfigure Mac frameworks")
+                       : tr("配置 Mac 前置", "Set up Mac frameworks")) { model.confirmSetup = true }
+                    .buttonStyle(.borderedProminent).tint(accent)
+                    .disabled(model.busy != nil)
+            }
         } else {
             emptyResult(tr("选择「检查游戏」，核对游戏版本和前置文件。", "Check the game to inspect its version and framework files."), icon: "stethoscope")
         }
@@ -929,7 +1261,7 @@ struct InstallerView: View {
     @ViewBuilder private var portDetails: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(model.customKit == nil
-                 ? tr("已启用内置移植工具包。选择 Mod ZIP 后即可生成 Mac 安装包。", "The bundled port kit is active. Choose a mod ZIP to build a Mac package.")
+                 ? tr("已启用内置移植工具包。选择任意 Mod ZIP 后即可转换：资源包、REDscript、tweak、REDmod 与原生插件会自动识别并处理。", "The bundled port kit is active. Choose any mod ZIP to convert: archives, REDscript, tweaks, REDmod and native plugins are detected and handled automatically.")
                  : tr("当前使用自选工具包。可在高级选项中切回内置工具包。", "A custom kit is active. Switch to the bundled kit in Advanced options."))
                 .font(.subheadline).foregroundStyle(.secondary)
             HStack {
@@ -950,28 +1282,71 @@ struct InstallerView: View {
                         if picker.runModal() == .OK, let path = picker.url?.path { Task { await model.registerPort(path) } }
                     }.disabled(model.busy != nil || model.portZip == nil)
                 }
+                Button(tr("检查 Mod 兼容性", "Check mod compatibility")) { Task { await model.classifyPort() } }
+                    .disabled(model.busy != nil || model.portZip == nil)
                 Button(tr("分析接口差异", "Compare interfaces")) { Task { await model.analyzePort() } }
                     .disabled(model.busy != nil || model.portZip == nil)
-                Button(tr("生成 Mac 版安装包", "Build Mac package")) { Task { await model.packagePort() } }
+                Button(tr("转换为 Mac 版安装包", "Convert to Mac package")) { Task { await model.packagePort() } }
                     .buttonStyle(.borderedProminent).tint(accent)
                     .disabled(model.busy != nil || model.portZip == nil)
             }
+            HStack(spacing: 10) {
+                Button(tr("选择输出位置…", "Choose output folder…")) { model.choosePortOutput() }
+                    .disabled(model.busy != nil)
+                if let output = model.portOutput {
+                    Label(output, systemImage: "folder")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .lineLimit(1).truncationMode(.middle).help(output)
+                    Button(tr("恢复默认", "Use default")) { model.portOutput = nil }
+                        .disabled(model.busy != nil)
+                } else {
+                    Text(tr("移植结果默认保存在来源目录（ai-builds 与 mac-ports）。",
+                            "Results default to the source folder (ai-builds and mac-ports)."))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button(tr("导入移植项目…", "Import port project…")) {
+                    let picker = NSOpenPanel()
+                    picker.allowedContentTypes = [.zip]
+                    picker.message = tr("选择别人分享的移植项目 ZIP（含 manifest.json 与源码）。导入后无需 AI 即可转换。",
+                                        "Choose a shared port project ZIP (manifest.json plus source). Converted mods then work without any AI service.")
+                    if picker.runModal() == .OK, let path = picker.url?.path { Task { await model.importPort(path) } }
+                }.disabled(model.busy != nil)
+                Button(tr("导出最近移植…", "Export latest port…")) { Task { await model.exportPort() } }
+                    .disabled(model.busy != nil || model.lastPortProject == nil)
+                    .help(model.lastPortProject == nil
+                          ? tr("请先生成或导入一个移植项目。", "Generate or import a port project first.")
+                          : "")
+            }
+            if let result = model.portActionReply {
+                Label(result.message, systemImage: result.ok ? "checkmark.circle" : "exclamationmark.triangle")
+                    .font(.subheadline)
+                    .foregroundStyle(result.ok ? Color.secondary : Color.orange)
+                    .textSelection(.enabled)
+            }
             if model.profile == .native { aiDetails }
             if let result = model.portReply?.port {
-                if let code = result.code, result.action == "analyze" {
-                    Label(code == 0 ? tr("接口检查完成", "Interface check complete")
-                          : code == 1 ? tr("请核对新增接口或缺少移植项目的插件", "Review the report for additions or plugins without a port")
-                          : tr("接口有不兼容的变化，需要更新插件源码", "Breaking changes detected. Update the plugin source before rebuilding."),
-                          systemImage: code == 0 ? "checkmark.circle" : "exclamationmark.triangle")
-                        .font(.headline).foregroundStyle(code == 0 ? accent : Color.orange)
-                        .fixedSize(horizontal: false, vertical: true)
+                if let code = result.code, result.action == "analyze" || result.action == "classify" {
+                    if result.action == "classify" {
+                        Label(code == 0
+                              ? tr("兼容性检查完成，可以直接转换", "Compatibility check passed; ready to convert")
+                              : tr("需要额外处理，见报告", "Extra work is needed; see the report"),
+                              systemImage: code == 0 ? "checkmark.circle" : "exclamationmark.triangle")
+                            .font(.headline).foregroundStyle(code == 0 ? accent : Color.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Label(code == 0 ? tr("接口检查完成", "Interface check complete")
+                              : code == 1 ? tr("请核对新增接口或缺少移植项目的插件", "Review the report for additions or plugins without a port")
+                              : tr("接口有不兼容的变化，需要更新插件源码", "Breaking changes detected. Update the plugin source before rebuilding."),
+                              systemImage: code == 0 ? "checkmark.circle" : "exclamationmark.triangle")
+                            .font(.headline).foregroundStyle(code == 0 ? accent : Color.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 if let lines = result.lines {
                     ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                         Text(line).font(.system(size: 12, design: .monospaced))
-                            .foregroundStyle(line.hasPrefix(tr("  新增", "  Added")) || line.hasPrefix(tr("  移除", "  Removed"))
-                                             || line.hasPrefix(tr("  变化", "  Changed")) || line.hasPrefix(tr("结论", "Result"))
-                                             || line.hasPrefix(tr("注意", "Note")) ? Color.orange : Color.secondary)
+                            .foregroundStyle(reportLineNeedsAttention(line) ? Color.orange : Color.secondary)
                             .textSelection(.enabled)
                     }
                 }
@@ -1005,7 +1380,7 @@ struct InstallerView: View {
     }
 
     private var aiDetails: some View {
-        DisclosureGroup(tr("AI 源码移植", "AI source porting")) {
+        DisclosureGroup(tr("AI 源码移植（实验功能）", "AI source porting (experimental)")) {
             VStack(alignment: .leading, spacing: 8) {
                 Text(tr("选择上方的 Windows Mod ZIP，再选择该版本的 C++ 插件源码。", "Select the Windows mod ZIP above, then choose its matching C++ plugin source."))
                 Button(tr("用插件名搜索 GitHub 源码", "Search GitHub by plugin name")) {
@@ -1022,29 +1397,86 @@ struct InstallerView: View {
                         let picker = NSOpenPanel()
                         picker.canChooseFiles = false
                         picker.canChooseDirectories = true
+                        picker.message = tr("选择包含插件 C++ 源码的目录。",
+                                            "Select the folder containing the plugin's C++ sources.")
                         if picker.runModal() == .OK { model.aiSource = picker.url?.path }
                     }
                     if let folder = model.aiSource { Text(URL(fileURLWithPath: folder).lastPathComponent).help(folder) }
                 }
                 Picker(tr("模型服务", "Provider"), selection: $model.aiProvider) {
-                    Text("LM Studio").tag("LM Studio")
+                    Text(tr("LM Studio（本机免费）", "LM Studio (free, local)")).tag("LM Studio")
                     Text("DeepSeek").tag("DeepSeek")
+                    Text(tr("自定义（OpenAI 兼容）", "Custom (OpenAI compatible)")).tag(Model.customProvider)
                 }.onChange(of: model.aiProvider) { _, provider in
-                    model.aiModel = provider == "DeepSeek" ? "deepseek-flash" : ""
+                    model.aiModel = provider == "DeepSeek" ? "deepseek-chat" : ""
+                    model.aiModels = []
+                    model.aiKey = ""
                     model.clearAI()
                 }
-                TextField(tr("模型 ID", "Model ID"), text: $model.aiModel).textFieldStyle(.roundedBorder)
+                if model.aiProvider == Model.customProvider {
+                    TextField(tr("服务地址，例如 https://api.siliconflow.cn/v1/chat/completions",
+                                 "Service URL, e.g. https://api.siliconflow.cn/v1/chat/completions"),
+                              text: $model.aiEndpoint)
+                        .textFieldStyle(.roundedBorder)
+                        .onChange(of: model.aiEndpoint) { _, _ in model.saveEndpoint() }
+                    Text(tr("填这家服务的接口网址（以 /v1/chat/completions 结尾），App 会向它发送提示词并读取回复。"
+                            + "常见例子：OpenAI https://api.openai.com/v1/chat/completions · 硅基流动 "
+                            + "https://api.siliconflow.cn/v1/chat/completions · 阿里云百炼 "
+                            + "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions · 自建服务 "
+                            + "http://局域网IP:端口/v1/chat/completions。用 LM Studio 或 DeepSeek 预设时不需要填。",
+                            "Enter this service's endpoint URL ending in /v1/chat/completions; the app posts prompts and reads replies from it. "
+                            + "Examples: OpenAI https://api.openai.com/v1/chat/completions · SiliconFlow "
+                            + "https://api.siliconflow.cn/v1/chat/completions · Alibaba DashScope "
+                            + "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions · self-hosted "
+                            + "http://LAN-IP:port/v1/chat/completions. Not needed with the LM Studio or DeepSeek presets."))
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if !model.aiEndpoint.isEmpty, !model.endpointValid {
+                        Label(tr("服务地址格式不正确：需要以 http:// 或 https:// 开头。",
+                                 "Invalid service URL: it must start with http:// or https://"),
+                              systemImage: "exclamationmark.triangle")
+                            .font(.caption).foregroundStyle(Color.orange)
+                    }
+                }
                 if model.aiProvider == "DeepSeek" {
-                    SecureField("DeepSeek API Key", text: $model.aiKey).textFieldStyle(.roundedBorder)
+                    Picker(tr("模型", "Model"), selection: $model.aiModel) {
+                        Text(tr("deepseek-chat（推荐）", "deepseek-chat (recommended)")).tag("deepseek-chat")
+                        Text("deepseek-reasoner").tag("deepseek-reasoner")
+                    }
+                    .onChange(of: model.aiModel) { _, _ in model.clearAI() }
+                } else {
+                    HStack {
+                        if model.aiModels.isEmpty {
+                            TextField(tr("模型 ID（或点右侧获取模型列表）", "Model ID (or fetch the model list)"),
+                                      text: $model.aiModel).textFieldStyle(.roundedBorder)
+                                .onChange(of: model.aiModel) { _, _ in model.clearAI() }
+                        } else {
+                            Picker(tr("模型", "Model"), selection: $model.aiModel) {
+                                ForEach(model.aiModels, id: \.self) { Text($0).tag($0) }
+                            }
+                            .onChange(of: model.aiModel) { _, _ in model.clearAI() }
+                        }
+                        Button(tr("获取模型列表", "Fetch models")) { Task { await model.fetchModels() } }
+                            .disabled(model.busy != nil || !model.customEndpointReady)
+                    }
+                }
+                if model.aiProvider == "DeepSeek" {
+                    SecureField(tr("DeepSeek API 密钥", "DeepSeek API key"), text: $model.aiKey).textFieldStyle(.roundedBorder)
                     Text(tr("点击发送会把所选目录内的 C++ 源文件、头文件、包内脚本和当前诊断提交给 DeepSeek，按你的 API 账户计费。", "Sending submits the selected C++ sources, headers, packaged scripts and current diagnostics to DeepSeek using your API account."))
+                } else if model.aiProvider == Model.customProvider {
+                    SecureField(tr("API Key（可选）", "API key (optional)"), text: $model.aiKey).textFieldStyle(.roundedBorder)
+                    Text(tr("发送内容与 DeepSeek 相同，费用按你所选服务计算。", "The same content is sent; billing follows the custom service you chose."))
                 } else {
                     Text(tr("在 LM Studio 启动本地服务器（端口 1234），输入已安装的模型 ID。", "Start the LM Studio local server on port 1234 and enter an installed model ID."))
                 }
                 TextField(tr("审阅意见（可选，会提交给模型）", "Review feedback (optional, sent to model)"), text: $model.aiReview).textFieldStyle(.roundedBorder)
-                Button(model.aiProvider == "DeepSeek" ? tr("发送给 DeepSeek 并生成草稿", "Send to DeepSeek and draft changes") : tr("用本机模型生成草稿", "Draft with local model")) {
-                    Task { await model.runAI(build: false) }
+                Button(model.aiProvider == "DeepSeek"
+                       ? tr("发送给 DeepSeek 并生成草稿", "Send to DeepSeek and draft changes")
+                       : tr("用所选模型生成草稿", "Draft with the selected model")) {
+                    model.requestAI("draft")
                 }.disabled(model.portZip == nil || model.aiSource == nil || model.aiModel.isEmpty ||
-                           (model.aiProvider == "DeepSeek" && model.aiKey.isEmpty))
+                           (model.aiProvider == "DeepSeek" && model.aiKey.isEmpty) ||
+                           !model.customEndpointReady)
                 if let error = model.proposalError {
                     Text(error).foregroundStyle(Color.orange).textSelection(.enabled)
                 }
@@ -1070,6 +1502,49 @@ struct InstallerView: View {
                         Button(tr("在 Finder 显示安装包", "Reveal package in Finder")) {
                             NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
                         }
+                    }
+                }
+                Divider()
+                Text(tr("没有插件源码？AI 从零生成移植", "No plugin source? Generate the port from scratch"))
+                    .font(.subheadline.weight(.semibold))
+                Text(tr("模型读取 ZIP 内的 REDscript 接口声明与内置示例，生成完整 C++ 源码并自动编译、迭代修复、通过加载器检查后打包。"
+                        + "生成内容只写入选定来源文件夹的 mac-ports/ 目录，不会执行任何命令。",
+                        "The model reads the ZIP's REDscript interface declarations and the bundled example, "
+                        + "generates the complete C++ source, then compiles, iterates and passes the loader "
+                        + "check automatically. Output is written under mac-ports/ in the source folder; no "
+                        + "commands are executed."))
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Button(model.aiProvider == "DeepSeek"
+                       ? tr("发送给 DeepSeek 并生成完整移植", "Send to DeepSeek and generate the full port")
+                       : tr("用所选模型生成完整移植", "Generate the full port with the selected model")) {
+                    model.requestAI("generate")
+                }.disabled(model.portZip == nil || model.aiModel.isEmpty ||
+                           (model.aiProvider == "DeepSeek" && model.aiKey.isEmpty) ||
+                           !model.customEndpointReady)
+                if let result = model.generateReply {
+                    Text(result.message).textSelection(.enabled)
+                    if let blockers = result.blockers, !blockers.isEmpty {
+                        ForEach(blockers, id: \.self) { blocker in
+                            Label(blocker, systemImage: "exclamationmark.triangle")
+                                .font(.caption).foregroundStyle(Color.orange)
+                                .textSelection(.enabled)
+                        }
+                    }
+                    if let details = result.details, !details.isEmpty {
+                        ScrollView {
+                            Text(verbatim: details.joined(separator: "\n"))
+                                .font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }.frame(height: 110)
+                    }
+                    if result.ok, let path = result.path {
+                        Button(tr("在 Finder 显示安装包", "Reveal package in Finder")) {
+                            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+                        }
+                    }
+                    if let project = result.portProject {
+                        Text(tr("移植项目已保存：\(project)", "Port project saved: \(project)"))
+                            .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                     }
                 }
             }.padding(.top, 6).disabled(model.busy != nil)
@@ -1161,9 +1636,34 @@ struct InstallerView: View {
         }
     }
 
+    @ViewBuilder private var frameworkBanner: some View {
+        if let state = model.frameworkState {
+            if !state.missing.isEmpty {
+                Label(tr("Mac 前置缺少：\(state.missing.map(frameworkName).joined(separator: listSeparator()))",
+                         "Missing Mac frameworks: \(state.missing.map(frameworkName).joined(separator: ", "))"),
+                      systemImage: "exclamationmark.triangle")
+                    .font(.subheadline).foregroundStyle(Color.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if !state.installed.isEmpty && !state.tracked {
+                Label(tr("Mac 前置已经安装，但不是在当前管理器里配置的，所以下方安装记录中没有这一项。",
+                         "The Mac frameworks are installed, but not by this manager, so there is no entry for them in the list below."),
+                      systemImage: "checkmark.seal")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
     @ViewBuilder private var historyDetails: some View {
+        frameworkBanner
         if model.records.isEmpty {
-            emptyResult(tr("当前游戏目录没有本工具的安装记录。", "No installations recorded for this game directory."), icon: "clock.arrow.circlepath")
+            if let state = model.frameworkState, state.missing.isEmpty, !state.installed.isEmpty {
+                emptyResult(tr("当前游戏目录没有 Mod 安装记录（Mac 前置已就绪）。",
+                               "No mod installations recorded for this game directory (Mac frameworks are ready)."),
+                            icon: "clock.arrow.circlepath")
+            } else {
+                emptyResult(tr("当前游戏目录没有本工具的安装记录。", "No installations recorded for this game directory."), icon: "clock.arrow.circlepath")
+            }
         } else {
             ForEach(model.records) { record in
                 HStack(spacing: 12) {
@@ -1242,7 +1742,7 @@ struct InstallerView: View {
                 Label(feedback.message, systemImage: feedback.ok ? "checkmark.circle" : "exclamationmark.circle")
                     .font(.subheadline).lineLimit(2)
                     .foregroundStyle(feedback.ok ? Color.secondary : Color.orange)
-                    .help(feedback.message)
+                    .help((feedback.details?.joined(separator: "\n") ?? "") + "\n" + feedback.message)
             }
             Spacer()
             Button(tr("启动游戏", "Launch game")) { model.confirmPlay = true }

@@ -5,3 +5,7 @@ dist/
 build/
 app/NightCity
 .cp2077-mod-installer/
+
+# Local third-party port projects are distributed separately.
+/port-kit/ports/*/
+!/port-kit/ports/nightcitycheck/

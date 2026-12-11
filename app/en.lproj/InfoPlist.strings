@@ -1,2 +1,4 @@
 "CFBundleDisplayName" = "Night City Mod Manager";
-"NSDesktopFolderUsageDescription" = "Read mod ZIPs from the folder you select.";
+"NSDesktopFolderUsageDescription" = "Read the mod archives you choose.";
+"NSDocumentsFolderUsageDescription" = "Read and write mod files in your Documents folder.";
+"NSDownloadsFolderUsageDescription" = "Read mod archives downloaded to your Downloads folder.";

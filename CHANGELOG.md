@@ -1,5 +1,23 @@
 # Changelog
 
+## 3.0.0-rc.1
+
+- Aligned the in-app release label, bundle build 27 and distribution filenames. Local release packaging produces both an app archive and a source archive with SHA-256 checksums.
+- Limited the distributed port kit to the SDK and the MIT-licensed NightCityCheck example. External projects can still be selected or imported.
+- Prevented Windows installer scripts and unsupported REDmod runtime files from yielding a complete Mac package.
+- Made custom offline framework manifests an explicit setup choice. Reconfiguration checks the content recorded by active framework transactions before replacing existing files.
+- Protected framework writes and full rollback from the in-app cancellation action while retaining cancellation during framework preparation.
+- Updated the English and Simplified Chinese user guides, AI data disclosures and release verification instructions.
+
+## 3.0.0-beta.7 through 3.0.0-beta.23
+
+These local development builds followed beta.6. Existing beta version numbers are retained.
+
+- **Beta 7–13.** Added experimental source generation from REDscript declarations, model selection, batched responses and recovery from truncated output.
+- **Beta 14–17.** Added portable port projects, selectable output directories, custom model endpoints, compatibility reports, REDmod layout conversion and a fast path for compatible ZIPs.
+- **Beta 18–22.** Added verified framework caching, installation progress, framework ownership in History, reconfiguration and support for operator-provided offline manifests.
+- **Beta 23.** Expanded localization and Swift concurrency checks, added AI consent and clarified how install and rollback operations handle cancellation.
+
 ## 3.0.0-beta.6
 
 - Added reviewed AI source port drafts, compiler feedback and verified experimental ZIPs for standalone RED4ext C++ plugins.
@@ -27,7 +45,7 @@
 
 ## 3.0.0-beta.1
 
-See the [release notes](docs/RELEASE.md).
+First 3.0 public-beta candidate with a standalone Apple Silicon app and bilingual interface.
 
 ## 2.1.0 (Enhanced Edition)
 

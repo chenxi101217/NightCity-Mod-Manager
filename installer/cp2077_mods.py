@@ -17,6 +17,7 @@ from pathlib import Path, PurePosixPath
 import platform
 import re
 import shutil
+import signal
 import stat
 import struct
 import subprocess
@@ -82,6 +83,11 @@ class ModError(Exception):
     pass
 
 
+class SetupConflict(ModError):
+    """Existing framework files that the manager never installed would be replaced."""
+
+
+
 @dataclass
 class Package:
     path: Path
@@ -118,6 +124,9 @@ def payload_path(parts):
 
 
 PARTIAL_MARKER = "NIGHTCITY-INCOMPLETE.txt"
+# English UI must not leak full-width Chinese punctuation between list items.
+SEP_LIST = ", " if os.environ.get("NIGHTCITY_LANG", "zh").lower().startswith("en") else "、"
+SEP_ERR = "; " if os.environ.get("NIGHTCITY_LANG", "zh").lower().startswith("en") else "；"
 
 
 def inspect(path, *, identify_frameworks=True):
@@ -386,7 +395,7 @@ def check_game(root, profile):
             missing.append("archive/pc/content/*.archive")
         if missing:
             raise ModError(tr("游戏本体不完整。请先在 CrossOver 的 Steam 中安装或验证游戏。缺少 ")
-                           + "、".join(missing))
+                           + SEP_LIST.join(missing))
         version = windows_version(binary)
         info = {"version": ".".join(map(str, version)) if version else None, "uuid": None}
         return binary, info
@@ -435,12 +444,145 @@ NATIVE_SETUP_PATHS = {
 }
 
 
-def setup_native(root, source, profile):
+UPSTREAM_API = {
+    "redscript": "https://api.github.com/repos/jac3km4/redscript/releases/latest",
+    "RED4ext-macos": "https://api.github.com/repos/codeman101/RED4ext-macos/releases/latest",
+}
+
+
+def pinned_framework_versions():
+    """Tags of the framework packages this app release is pinned to."""
+    pinned = {}
+    for url, _checksum, _wrapper in NATIVE_RELEASES:
+        name = url.rsplit("/", 1)[1]
+        if name.startswith("redscript-"):
+            pinned["redscript"] = name[len("redscript-"):].removesuffix("-macos.zip")
+        elif name.startswith("RED4ext-macOS"):
+            pinned["RED4ext-macos"] = name.rsplit("-", 1)[-1].removesuffix(".zip")
+    return pinned
+
+
+def upstream_versions():
+    """Best-effort latest upstream releases; unreachable entries become None."""
+    result = {}
+    for name, api in UPSTREAM_API.items():
+        run = subprocess.run(["/usr/bin/curl", "--disable", "--silent", "--fail", "--location",
+                              "--connect-timeout", "5", "--max-time", "8",
+                              "--header", "Accept: application/vnd.github+json", api],
+                             capture_output=True, text=True)
+        if run.returncode:
+            result[name] = None
+            continue
+        try:
+            data = json.loads(run.stdout)
+            result[name] = {"tag": data.get("tag_name"), "url": data.get("html_url")}
+        except (ValueError, AttributeError):
+            result[name] = None
+    return result
+
+
+def native_setup_manifest(source):
+    """Optional admin-provided package list (native-setup/manifest.json).
+    Lets newer upstream frameworks be used without an app update."""
+    path = source / "native-setup" / "manifest.json"
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise ModError(tr("native-setup/manifest.json 无法解析。")) from None
+    packages = data.get("packages") if isinstance(data, dict) else None
+    if not isinstance(packages, list) or not packages:
+        raise ModError(tr("native-setup/manifest.json 缺少 packages 列表。"))
+    plan = []
+    for item in packages:
+        if not isinstance(item, dict):
+            raise ModError(tr("native-setup/manifest.json 的条目无效。"))
+        name = item.get("file")
+        checksum = item.get("sha256")
+        wrapper = item.get("wrapper") or ""
+        if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,120}\.zip", name) \
+                or not isinstance(checksum, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", checksum) \
+                or not isinstance(wrapper, str):
+            raise ModError(tr("native-setup/manifest.json 的条目无效。"))
+        local = source / "native-setup" / name
+        if not local.is_file():
+            raise ModError(tr("native-setup 中缺少 {name}").format(name=name))
+        plan.append((local, checksum.lower(), wrapper))
+    declared_uuid = data.get("game_uuid")
+    return plan, declared_uuid
+
+
+def managed_framework_files(root):
+    """Recorded content of active framework transactions, including older journals."""
+    state = game_path(root, STATE)
+    managed = {}
+    if state.is_dir():
+        for journal in state.glob("*/journal.json"):
+            if not re.fullmatch("[0-9a-f]{32}", journal.parent.name):
+                continue
+            data = read_journal(game_path(state, journal.parent.name + "/journal.json"))
+            if not data or data.get("status") != "installed":
+                continue
+            rows = [row for row in data.get("files", []) if isinstance(row, dict)]
+            if not any(row.get("path") in (MAC_EXE, "launch_red4ext.sh") for row in rows):
+                continue
+            for row in rows:
+                managed.setdefault(row.get("path"), set()).add(row.get("new"))
+    return managed
+
+
+def setup_tracked(root):
+    return bool(managed_framework_files(root))
+
+
+def setup_cache_dir():
+    """Verified download cache so repeat setups do not hit the network again."""
+    return Path.home() / "Library/Application Support/Night City Mod Manager/native-setup"
+
+
+def download_release(url, target, label):
+    """Download with resume support; returns True when target exists and is complete."""
+    part = target.with_suffix(target.suffix + ".part")
+    for attempt in (1, 2):
+        args = ["/usr/bin/curl", "--disable", "--fail", "--silent", "--show-error", "--location",
+                "--proto", "=https", "--proto-redir", "=https", "--connect-timeout", "20",
+                "--max-time", "1800", "--speed-limit", "128", "--speed-time", "60",
+                "--retry", "2", "--retry-delay", "2", "--continue-at", "-",
+                "--output", str(part), url]
+        run = subprocess.run(args, capture_output=True, text=True)
+        if run.returncode == 0 and part.is_file():
+            part.replace(target)
+            return True
+        if attempt == 2:
+            return False
+        print(tr("下载中断，正在重试：{name}").format(name=label))
+        print(tr("剩余部分会从断点继续。"))
+    return False
+
+
+def setup_native(root, source, profile, takeover=False, trust_manifest=False):
     if profile != "native":
         raise ModError(tr("首次配置仅适用于 Steam Mac 原生版。"))
     binary, game = check_game(root, profile)
-    if game["uuid"] != NATIVE_GAME_UUID:
-        raise ModError(tr("首次配置支持 Steam Mac 2.5.0，当前游戏 UUID 不匹配。"))
+    manifest = native_setup_manifest(source) if trust_manifest else None
+    if trust_manifest and manifest is None:
+        raise ModError(tr("找不到选定的离线清单。"))
+    if manifest is not None:
+        plan, declared_uuid = manifest
+        if declared_uuid and str(declared_uuid).upper() != str(game["uuid"]).upper():
+            raise ModError(tr("离线清单声明游戏 UUID {p0}，当前游戏为 {p1}，不匹配。")
+                           .format(p0=declared_uuid, p1=game["uuid"]))
+        if not declared_uuid and game["uuid"] != NATIVE_GAME_UUID:
+            raise ModError(tr("当前游戏 UUID 与支持版本不同。若离线清单中的前置已适配此游戏，"
+                              "请在 native-setup/manifest.json 中填写 game_uuid。"))
+    else:
+        plan = None
+        if game["uuid"] != NATIVE_GAME_UUID:
+            raise ModError(tr("首次配置支持 Steam Mac 2.5.0，当前游戏 UUID 不匹配。"
+                              "若上游已发布适配新游戏版的 Mac 前置，可在来源目录的 native-setup/ 中放入"
+                              "两个前置 ZIP 和 manifest.json（含 packages 与 game_uuid）离线安装。"
+                              "上游：{p0} · {p1}").format(p0=REDSCRIPT_URL, p1=RED4EXT_URL))
     with tempfile.TemporaryDirectory(prefix="nightcity-setup-") as temp:
         work = Path(temp)
         stage = work / "game"
@@ -449,22 +591,46 @@ def setup_native(root, source, profile):
         shutil.copy2(binary, staged_binary)
         original_hash = digest(staged_binary)
         paths = []
-        for url, expected_hash, wrapper in NATIVE_RELEASES:
-            name = url.rsplit("/", 1)[1]
+        cache = setup_cache_dir()
+        try:
+            cache.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            cache = None
+        if plan is not None:
+            print(tr("使用离线清单中的前置包（{count} 个）。").format(count=len(plan)))
+            releases = [(None, checksum, wrapper, local) for local, checksum, wrapper in plan]
+        else:
+            releases = [(url, expected_hash, wrapper,
+                         source / "native-setup" / url.rsplit("/", 1)[1])
+                        for url, expected_hash, wrapper in NATIVE_RELEASES]
+        total = len(releases)
+        for index, (url, expected_hash, wrapper, offline) in enumerate(releases, 1):
+            name = Path(offline).name
             archive_path = work / name
-            offline = source / "native-setup" / name
+            cached = cache / name if cache is not None else None
             if offline.is_file():
+                print(tr("使用本地前置包（来源目录）：{name}").format(name=name))
                 shutil.copyfile(offline, archive_path)
+            elif cached is not None and cached.is_file() and digest(cached) == expected_hash:
+                print(tr("使用已缓存的前置包（无需下载）：{name}").format(name=name))
+                shutil.copyfile(cached, archive_path)
             else:
-                run = subprocess.run(["/usr/bin/curl", "--disable", "--fail", "--silent", "--show-error",
-                                      "--location", "--proto", "=https", "--proto-redir", "=https",
-                                      "--connect-timeout", "15", "--max-time", "600", "--speed-limit", "256",
-                                      "--speed-time", "45", "--retry", "1",
-                                      "--output", str(archive_path), url], capture_output=True, text=True)
-                if run.returncode:
-                    raise ModError(tr("无法下载 {name}。可将发行 ZIP 放入来源目录的 native-setup 文件夹后重试。").format(name=name))
+                print(tr("正在下载前置包 {index}/{total}：{name}").format(index=index, total=total, name=name))
+                print(tr("首次配置需要下载约 10–60 MB；下载支持断点续传，之后的配置会复用本地缓存。"))
+                if not download_release(url, archive_path, name):
+                    raise ModError(tr("无法下载 {name}。可稍后重试（会从断点继续），或把发行 ZIP 放入"
+                                      "来源目录的 native-setup 文件夹，或放入缓存目录：{cache}")
+                                  .format(name=name, cache=cache or setup_cache_dir()))
             if digest(archive_path) != expected_hash:
-                raise ModError(tr("前置包 SHA-256 不匹配：{name}").format(name=name))
+                # A resumed or partial file can be corrupt: drop the cache copy and retry once fully.
+                if cached is not None:
+                    cached.unlink(missing_ok=True)
+                raise ModError(tr("前置包 SHA-256 不匹配：{name}。请重新获取该文件后重试。").format(name=name))
+            if cached is not None:
+                try:
+                    shutil.copyfile(archive_path, cached)
+                except OSError:
+                    pass
             with ZipFile(archive_path) as archive:
                 for member in archive.infolist():
                     if member.is_dir():
@@ -483,6 +649,7 @@ def setup_native(root, source, profile):
 
         # Run the publisher's checked installer on a private copy. The game only
         # receives the completed files through the normal backup journal.
+        print(tr("正在校验并准备游戏副本（需要签名，可能需要 1–3 分钟）…"))
         script = stage / "red4ext/macos/scripts/install_macos.sh"
         result = subprocess.run(["/bin/bash", str(script)], cwd=stage, capture_output=True, text=True,
                                 env={"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL": "C"})
@@ -491,12 +658,38 @@ def setup_native(root, source, profile):
         for name in MAC_MARKERS:
             mac_dependency(stage, name)
         paths.append(MAC_EXE)
+        conflicts = []
+        managed = managed_framework_files(root)
+        for rel in paths:
+            if rel == MAC_EXE:
+                continue
+            staged = stage / rel
+            target = game_path(root, rel)
+            if staged.is_file() and target.exists():
+                current = digest(target)
+                if current != digest(staged) and current not in managed.get(rel, ()):
+                    conflicts.append(rel)
+        if conflicts and not takeover:
+            raise SetupConflict(
+                tr("检测到 {count} 个由其他方式安装的前置文件：\n{paths}\n"
+                   "如要继续，选择“接管并替换”：管理器会先备份这些旧文件再替换，"
+                   "完成后可在安装记录中回退到旧前置。")
+                .format(count=len(conflicts), paths="\n".join(conflicts[:12])))
+        if conflicts:
+            print(tr("已接管 {count} 个现有前置文件（旧文件会备份，可回退）。").format(count=len(conflicts)))
+        print(tr("正在写入游戏目录…"))
         archive_path = work / "setup.zip"
         with ZipFile(archive_path, "w") as archive:
             for rel in paths:
                 archive.write(stage / rel, rel)
             entries = [(archive_path, info, info.filename) for info in archive.infolist()]
-        install(root, entries, True, "native", setup_hash=original_hash)
+        # The UI sends SIGTERM to cancel preparation. Once game writes begin,
+        # finish the journal and return the actual outcome to the caller.
+        previous_handler = signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        try:
+            install(root, entries, True, "native", setup_hash=original_hash, takeover=takeover)
+        finally:
+            signal.signal(signal.SIGTERM, previous_handler)
         print(tr("Mac 前置已就绪。请预览要安装的 Mod。"))
 
 
@@ -512,7 +705,7 @@ def choose_packages(args, root, profile):
     chosen = [inspect(p.expanduser()) for p in args.zip_files]
     for item in chosen:
         if item.errors:
-            raise ModError(f"{item.path.name}：{'；'.join(item.errors)}")
+            raise ModError(f"{item.path.name}：{SEP_ERR.join(item.errors)}")
     known = {}
     requested_frameworks = [item.framework for item in chosen if item.framework]
     if len(set(requested_frameworks)) != len(requested_frameworks):
@@ -719,12 +912,26 @@ def restore(root, transaction, rows):
             temp.replace(target)
 
 
+def read_journal(path):
+    """Load one transaction journal; corrupted records are skipped instead of crashing."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (ValueError, OSError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
 def incomplete(state):
-    return [p.parent.name for p in state.glob("*/journal.json")
-            if json.loads(p.read_text())["status"] == "pending"]
+    pending = []
+    for journal in state.glob("*/journal.json"):
+        data = read_journal(journal)
+        if data is not None and data.get("status") == "pending":
+            pending.append(journal.parent.name)
+    return pending
 
 
-def install(root, entries, replace, profile="crossover", expected=None, setup_hash=None):
+def install(root, entries, replace, profile="crossover", expected=None, setup_hash=None,
+            takeover=False):
     with lock(root) as state:
         unfinished = incomplete(state)
         if unfinished:
@@ -736,11 +943,14 @@ def install(root, entries, replace, profile="crossover", expected=None, setup_ha
         if setup_hash is not None:
             if digest(game_path(root, MAC_EXE)) != setup_hash:
                 raise ModError(tr("预览后文件状态发生变化，请重新预览再安装。"))
-            for _, info, rel in entries:
-                target = game_path(root, rel)
-                if rel != MAC_EXE and target.exists() and (not zip_match(target, info) or
-                        (info.external_attr >> 16 & 0o111 and not os.access(target, os.X_OK))):
-                    raise ModError(tr("已有不同的前置文件，请先核对：{path}").format(path=rel))
+            if not takeover:
+                managed = managed_framework_files(root)
+                for _, info, rel in entries:
+                    target = game_path(root, rel)
+                    if rel != MAC_EXE and target.exists() and (not zip_match(target, info) or
+                            (info.external_attr >> 16 & 0o111 and not os.access(target, os.X_OK))):
+                        if digest(target) not in managed.get(rel, ()):
+                            raise SetupConflict(tr("已有不同的前置文件，请先核对：{path}").format(path=rel))
         conflicts = [rel for _, _, rel, exists in pending if exists]
         if conflicts and not replace:
             raise ModError(tr("已有不同文件。检查后可用 --replace 备份并替换\n") + "\n".join(conflicts))
@@ -868,6 +1078,24 @@ def status(root, profile):
                 print(tr("版本漂移 → {p0}").format(p0=drift))
         if not injection_ready(root):
             print(tr("注入配置 → 游戏二进制未配置 RED4ext 注入（Steam 更新后会自动重置）。请重新运行 red4ext/macos/scripts/install_macos.sh 后再启动。"))
+        pinned = pinned_framework_versions()
+        upstream = upstream_versions()
+        print(tr("Mac 前置上游 →"))
+        for name, api in UPSTREAM_API.items():
+            latest = upstream.get(name)
+            if latest is None or not latest.get("tag"):
+                print(f"  {name} → " + tr("无法连接 GitHub（离线时可忽略），本应用锁定 {p0}")
+                      .format(p0=pinned.get(name, tr("未知"))))
+            else:
+                tag = latest["tag"]
+                if pinned.get(name) and tag.strip().lstrip("v") != str(pinned[name]).strip().lstrip("v"):
+                    print(f"  {name} → " + tr("上游最新 {p0}（本应用锁定 {p1}）")
+                          .format(p0=tag, p1=pinned.get(name, tr("未知"))))
+                else:
+                    print(f"  {name} → " + tr("最新 {p0}（与本应用锁定一致）").format(p0=tag))
+        if verdict != "ok":
+            print(tr("缺少适配当前游戏版本的 Mac 前置时：请等待上游作者发布，或让维护者在 "
+                     "native-setup/manifest.json 中提供适配包；在就绪前请暂缓更新游戏版本。"))
         print(tr("前置文件 →"))
         for name, markers in MAC_MARKERS.items():
             missing = [m for m in markers if not game_path(root, m).is_file()]
@@ -876,7 +1104,8 @@ def status(root, profile):
         if plugins:
             print(tr("已装插件 →"))
             for name, dylibs in plugins.items():
-                print(tr("无 dylib").format(p0=name, p1=', '.join(dylibs) if dylibs else tr("无 dylib")))
+                print(tr("已装插件 {p0} → {p1}").format(
+                    p0=name, p1=", ".join(sorted(Path(d).name for d in dylibs)) if dylibs else tr("无 dylib")))
         records = history_entries(state)
         installed = [r for r in records if r["status"] == "installed"]
         print(tr("安装记录 → {p0} 笔已安装（reset 可全部回退）").format(p0=len(installed)))
@@ -904,8 +1133,10 @@ def history_entries(state):
             continue
         journal = game_path(state, child.name + "/journal.json")
         if journal.is_file():
-            data = json.loads(journal.read_text(encoding="utf-8"))
-            records.append({"id": child.name, "status": data["status"],
+            data = read_journal(journal)
+            if data is None:
+                continue
+            records.append({"id": child.name, "status": data.get("status", "unknown"),
                             "mtime": journal.stat().st_mtime,
                             "count": len(data["files"])})
     records.sort(key=lambda record: record["mtime"], reverse=True)
@@ -942,17 +1173,32 @@ def port_kit():
     raise ModError(tr("未找到移植工具包 port-kit（缺少 ports/ 目录）"))
 
 
+def user_ports_dir():
+    """Ports imported by the user (shared port projects work without any AI service)."""
+    return Path.home() / "Library/Application Support/Night City Mod Manager/port-kit/ports"
+
+
+def valid_plugin_name(name):
+    """Plugin names become folder names; reject anything that could escape it."""
+    return isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}", name) is not None
+
+
 def find_ports(kit):
-    """Load port manifests and index them by case-folded plugin name."""
+    """Load port manifests and index them by case-folded plugin name.
+    Bundled ports are scanned first; user-imported ports override same-named entries.
+    Internal fields (plugin, dir) always win over manifest contents."""
     ports = {}
-    for manifest in sorted((kit / "ports").glob("*/manifest.json")):
-        try:
-            data = json.loads(manifest.read_text(encoding="utf-8"))
-        except (ValueError, OSError):
-            continue
-        plugin = data.get("plugin")
-        if plugin:
-            ports[plugin.casefold()] = {"plugin": plugin, "dir": manifest.parent, **data}
+    for folder in (kit / "ports", user_ports_dir()):
+        for manifest in sorted(folder.glob("*/manifest.json")):
+            try:
+                data = json.loads(manifest.read_text(encoding="utf-8"))
+            except (ValueError, OSError):
+                continue
+            if not isinstance(data, dict):
+                continue
+            plugin = data.get("plugin")
+            if valid_plugin_name(plugin):
+                ports[plugin.casefold()] = {**data, "plugin": plugin, "dir": manifest.parent}
     return ports
 
 
@@ -1116,8 +1362,11 @@ def port_build(root, profile, port):
     cmake = shutil.which("cmake") or shutil.which("cmake", path="/opt/homebrew/bin:/usr/local/bin")
     if not cmake:
         raise ModError(tr("缺少 CMake。请安装 CMake 和 Xcode 命令行工具。"))
-    source_dir = port["dir"] / "source"
-    dylib_name = port.get("dylib") or f"{port['plugin']}.dylib"
+    port_dir = Path(port["dir"]).resolve()
+    source_dir = port_dir / "source"
+    if not source_dir.resolve().is_relative_to(port_dir):
+        raise ModError(tr("移植项目源码目录不合法：{path}").format(path=source_dir))
+    dylib_name = Path(str(port.get("dylib") or f"{port['plugin']}.dylib")).name
     # Build in Application Support so the signed app bundle stays intact.
     build_dir = (Path.home() / "Library/Application Support/Cyberpunk2077-Mac-Mod-Manager/port-build"
                  / port["plugin"] / hashlib.sha256(os.fsencode(source_dir)).hexdigest()[:12]).resolve()
@@ -1291,6 +1540,172 @@ def organize_loose_archives(stage):
     print(tr("已整理独立资源文件到 archive/Mac/mod。"))
 
 
+REDMOD_ROOT = "mods"
+NOISE_NAMES = ("info.json", "preview.png", "readme.md", "readme.txt", "license", "license.txt",
+               "changelog.md", "changelog.txt", "credits.md", "credits.txt", "notice.txt")
+UNSUPPORTED_HINT = (".exe", ".bat", ".cmd", ".ps1", ".lnk", ".msi", ".vbs")
+
+
+def redmod_targets(parts):
+    """Map a REDmod (mods/<name>/...) path to its macOS equivalent.
+    Returns (new_parts, note); new_parts None means the file is dropped."""
+    if not parts or folded(parts[0]) != REDMOD_ROOT or len(parts) < 2:
+        return parts, ""
+    mod_name = parts[1]
+    rest = parts[2:]
+    if not rest:
+        return None, ""
+    lower = [p.lower() for p in rest]
+    if lower[0] == "archives":
+        name = rest[-1]
+        if Path(name).suffix.lower() not in (".archive", ".xl"):
+            return None, ""
+        target = ["archive", "pc", "mod", *rest[1:]]
+        return target, tr("  REDmod 资源 → archive/pc/mod/{p0}").format(p0="/".join(rest[1:]))
+    if lower[0] == "tweaks":
+        return ["r6", "tweaks", mod_name, *rest[1:]], tr("  REDmod tweaks → r6/tweaks/{p0}").format(p0=mod_name)
+    if lower[0] == "scripts":
+        return ["r6", "scripts", mod_name, *rest[1:]], tr("  REDmod 脚本 → r6/scripts/{p0}").format(p0=mod_name)
+    if lower[0] == "r6":
+        return rest, tr("  REDmod r6 文件 → {p0}").format(p0="/".join(rest))
+    if lower[0] in ("engine", "user", "custom"):
+        return rest, tr("  REDmod {p0} 文件 → {p1}").format(p0=lower[0], p1="/".join(rest))
+    if lower[0] in ("audio", "bin", "sound", "sounds", "video", "autotest", "modloader",
+                    "scripts_old", "packages"):
+        return None, tr("  REDmod {p0} 目录仅支持 Windows 运行时，已跳过").format(p0=lower[0])
+    if rest[-1].lower() in NOISE_NAMES or rest[-1].lower().endswith(".xl"):
+        if rest[-1].lower().endswith(".xl"):
+            return ["archive", "pc", "mod", rest[-1]], tr("  REDmod .xl → archive/pc/mod/{p0}").format(p0=rest[-1])
+        return None, ""
+    if Path(rest[-1]).suffix.lower() in WINDOWS_ONLY:
+        return None, tr("  跳过 Windows 组件 → {p0}").format(p0="/".join(rest))
+    return rest, tr("  REDmod 附加文件 → {p0}").format(p0="/".join(rest))
+
+
+def mac_ready(zip_path):
+    """True when the ZIP is already in a macOS-installable layout and needs no repackaging."""
+    roots = {prefix[0].lower() for prefix in LAYOUTS}
+    payloads = 0
+    try:
+        with ZipFile(zip_path) as archive:
+            for member, parts in port_members(archive):
+                original = relative_path(member.orig_filename)
+                if "__MACOSX" in original or original[-1].startswith("._") or original[-1] == ".DS_Store":
+                    return False
+                if parts != original:
+                    return False  # wrapper folders need re-rooting
+                suffix = Path(parts[-1]).suffix.lower()
+                if suffix in WINDOWS_ONLY or suffix in UNSUPPORTED_HINT:
+                    return False
+                if parts and folded(parts[0]) == REDMOD_ROOT:
+                    return False
+                if parts[:2] == ["red4ext", "plugins"]:
+                    return False
+                if suffix in (".archive", ".xl"):
+                    if len(parts) > 2 and parts[0].lower() in roots and (
+                            [p.lower() for p in parts[:3]] == ["archive", "pc", "mod"]
+                            or [p.lower() for p in parts[:3]] == ["archive", "mac", "mod"]):
+                        payloads += 1
+                        continue
+                    return False  # archives outside a known archive folder
+                if len(parts) > 1 and parts[0].lower() not in roots and parts[0].lower() not in (
+                        "r6", "engine", "red4ext", "archive", "bin", "user"):
+                    return False
+                if parts[-1].lower() in NOISE_NAMES:
+                    continue
+                payloads += 1
+    except (OSError, ModError):
+        return False
+    return payloads > 0
+
+
+def mod_classify(zip_path, source=None, root=None, profile="native"):
+    """Print a compatibility report for any mod archive. Returns 0 when fully convertible."""
+    ports = find_ports(port_kit())
+    lines = []
+    counts = {"archive": 0, "xl": 0, "reds": 0, "tweak": 0, "redmod": 0, "plugin": 0,
+              "windows": 0, "unsupported": 0, "other": 0}
+    plugins = set()
+    skipped_runtime = False
+    with ZipFile(zip_path) as archive:
+        for member, parts in port_members(archive):
+            suffix = Path(parts[-1]).suffix.lower()
+            name = parts[-1]
+            if parts[:2] == ["red4ext", "plugins"] and len(parts) >= 3:
+                plugins.add(parts[2])
+                counts["plugin"] += 1
+                continue
+            if folded(parts[0]) == REDMOD_ROOT:
+                target, note = redmod_targets(parts)
+                if target is None and note:
+                    skipped_runtime = True
+                if suffix == ".archive":
+                    counts["archive"] += 1
+                elif suffix == ".xl":
+                    counts["xl"] += 1
+                elif suffix in (".yaml", ".yml"):
+                    counts["tweak"] += 1
+                elif suffix == ".reds":
+                    counts["reds"] += 1
+                else:
+                    counts["redmod"] += 1
+                continue
+            if suffix in (".archive", ".xl"):
+                counts["archive" if suffix == ".archive" else "xl"] += 1
+            elif suffix == ".reds":
+                counts["reds"] += 1
+            elif suffix in (".yaml", ".yml"):
+                counts["tweak"] += 1
+            elif suffix in UNSUPPORTED_HINT:
+                counts["unsupported"] += 1
+            elif suffix in WINDOWS_ONLY:
+                counts["windows"] += 1
+            else:
+                counts["other"] += 1
+    found = []
+    if counts["archive"]:
+        found.append(tr("{count} 个资源包（archives，可在 Mac 直接使用）").format(count=counts["archive"]))
+    if counts["xl"]:
+        found.append(tr("{count} 个 ArchiveXL 配置").format(count=counts["xl"]))
+    if counts["reds"]:
+        found.append(tr("{count} 个 REDscript 脚本（Mac 原生支持）").format(count=counts["reds"]))
+    if counts["tweak"]:
+        found.append(tr("{count} 个 tweak 配置（TweakXL，Mac 原生支持）").format(count=counts["tweak"]))
+    if counts["redmod"]:
+        found.append(tr("{count} 个 REDmod 附加文件（会尽量转换为 Mac 布局）").format(count=counts["redmod"]))
+    if counts["other"]:
+        found.append(tr("{count} 个其他数据文件").format(count=counts["other"]))
+    missing, unsupported = [], []
+    for name in sorted(plugins):
+        port = ports.get(name.casefold())
+        if port is None:
+            missing.append(name)
+        else:
+            found.append(tr("原生插件 {name}（已有 Mac 移植项目）").format(name=name))
+    if skipped_runtime:
+        unsupported.append(tr("此 REDmod 包含无法移植的运行时文件。"))
+    if counts["windows"]:
+        unsupported.append(tr("{count} 个 Windows 仅有文件会被移除").format(count=counts["windows"]))
+    if counts["unsupported"]:
+        unsupported.append(tr("{count} 个 Windows 安装器/脚本文件（EXE/BAT/PS1 等），无法在 Mac 运行").format(count=counts["unsupported"]))
+    if counts["archive"] or counts["reds"] or counts["tweak"] or counts["xl"]:
+        lines.append(tr("✓ 可直接转换：") + SEP_LIST.join(found))
+    elif found:
+        lines.append(tr("包含：") + SEP_LIST.join(found))
+    if missing:
+        unsupported.append(tr("缺少 Mac 移植的原生插件：{names}（可用 AI 生成，或导入别人分享的移植项目）").format(
+            names=", ".join(missing)))
+    lines.extend("✗ " + item for item in unsupported)
+    if not found:
+        lines.append(tr("✗ 没有识别到可用的 Mod 内容（可能是压缩包损坏或不是游戏 Mod）。"))
+    verdict = not unsupported and (counts["archive"] or counts["reds"] or counts["tweak"] or counts["xl"])
+    lines.append(tr("结论：此 Mod 可以直接转换为 Mac 版。") if verdict
+                 else tr("结论：需要额外处理（见上方说明）；纯 Windows 二进制补丁类 Mod 无法在 Mac 使用。"))
+    for line in lines:
+        print(line)
+    return 0 if verdict else 1
+
+
 def port_package(zip_path, output_dir, root, profile, export_partial=False, source=None):
     """Repackage a ZIP for Mac, rebuilding dylibs when matching projects are available.
     Return the generated ZIP path and its completeness status."""
@@ -1304,6 +1719,19 @@ def port_package(zip_path, output_dir, root, profile, export_partial=False, sour
             library_copy(matches[""], checked)
             checked.replace(output)
         print(tr("已匹配完整 Mac 发行包 → {path}").format(path=output))
+        return output, True
+    if mac_ready(zip_path):
+        output_dir = Path(output_dir)
+        output_dir.mkdir(parents=True, exist_ok=True)
+        output = output_dir / (Path(zip_path).stem + tr(" Mac 原生版 (自动转换).zip"))
+        with tempfile.TemporaryDirectory(dir=output_dir) as temp:
+            checked = Path(temp) / "verified.zip"
+            shutil.copy2(zip_path, checked)
+            candidate = inspect(checked)
+            if candidate.errors:
+                raise ModError("\n".join(candidate.errors))
+            checked.replace(output)
+        print(tr("纯资源/脚本 Mod，无需转换，直接生成 Mac 版安装包 → {path}").format(path=output))
         return output, True
     kit = port_kit()
     ports = find_ports(kit)
@@ -1333,12 +1761,22 @@ def port_package(zip_path, output_dir, root, profile, export_partial=False, sour
             for member, parts in port_members(archive):
                 if len(parts) >= 4 and parts[:2] == ["red4ext", "plugins"] and folded(parts[2]) in reused:
                     continue
+                mapped, note = redmod_targets(parts)
+                if mapped is None:
+                    if note:
+                        print(note)
+                        partial = True
+                    continue
+                if note:
+                    print(note)
+                    parts = mapped
                 if folded(parts[-1]) == folded(PARTIAL_MARKER):
                     partial = True
                     print(tr("请重新选择作者发布的原始 ZIP。不完整包已缺少原始组件。"))
                     continue
-                if Path(parts[-1]).suffix.lower() in WINDOWS_ONLY:
-                    if len(parts) < 4 or parts[:2] != ["red4ext", "plugins"]:
+                suffix = Path(parts[-1]).suffix.lower()
+                if suffix in WINDOWS_ONLY or suffix in UNSUPPORTED_HINT:
+                    if suffix in UNSUPPORTED_HINT or len(parts) < 4 or parts[:2] != ["red4ext", "plugins"]:
                         partial = True
                     else:
                         removed_plugins.setdefault(folded(parts[2]), []).append("/".join(parts[3:]))
@@ -1346,7 +1784,12 @@ def port_package(zip_path, output_dir, root, profile, export_partial=False, sour
                     continue
                 destination = staging.joinpath(*parts)
                 destination.parent.mkdir(parents=True, exist_ok=True)
-                with archive.open(member) as reader, destination.open("xb") as writer:
+                try:
+                    writer_handle = destination.open("xb")
+                except FileExistsError:
+                    raise ModError(tr("多个 Mod 文件映射到同一目标：{path}").format(
+                        path="/".join(parts))) from None
+                with archive.open(member) as reader, writer_handle as writer:
                     shutil.copyfileobj(reader, writer)
         organize_loose_archives(staging)
         plugins_root = staging / "red4ext/plugins"
@@ -1488,12 +1931,16 @@ def main():
                          help=tr("按 Mod 作者文档补充前置，可重复使用"))
         if verb == "install":
             sub.add_argument("--replace", action="store_true", help=tr("备份并替换内容不同的已有文件"))
-    commands.add_parser("setup-native", help=tr("首次配置 Steam Mac 前置"))
+    setup = commands.add_parser("setup-native", help=tr("首次配置 Steam Mac 前置"))
+    setup.add_argument("--trust-manifest", action="store_true", help=tr("使用已核实来源的离线前置清单"))
+    setup.add_argument("--takeover", action="store_true", help=tr("备份并替换现有前置"))
     commands.add_parser("rollback", help=tr("按编号回退安装")).add_argument("id")
     commands.add_parser("play", help=tr("在 Steam 登录后从安装器启动")).add_argument(
         "game_args", nargs=argparse.REMAINDER)
     port = commands.add_parser("port", help=tr("Mac 移植工具（新版 Mod 的版本转换）"))
     port_actions = port.add_subparsers(dest="port_action", required=True)
+    port_actions.add_parser("classify", help=tr("识别任意 Mod 的内容类型与 Mac 兼容性")).add_argument(
+        "zip_path", type=Path)
     port_actions.add_parser("analyze", help=tr("分析新版 Mod 的原生接口差异")).add_argument(
         "zip_path", type=Path)
     register = port_actions.add_parser("register", help=tr("登记配套 Mac ZIP"))
@@ -1514,11 +1961,13 @@ def main():
             for path in paths:
                 package = inspect(path)
                 if package.errors:
-                    print(f"{path.name} → {'；'.join(package.errors)}")
+                    print(f"{path.name} → {SEP_ERR.join(package.errors)}")
                     continue
                 reasons = ", ".join(sorted(package.needs)) or tr("未从包中识别出额外框架")
                 print(tr("{p0} → {p1} 文件，{p2}").format(p0=path.name, p1=len(package.members), p2=reasons))
             return 0
+        if args.command == "port" and args.port_action == "classify":
+            return mod_classify(args.zip_path, args.source, None, args.profile)
         if args.command == "port" and args.port_action == "analyze":
             lookup = None
             if args.profile == "native" and (args.source / "mac-ports").is_dir():
@@ -1529,7 +1978,7 @@ def main():
             return port_analyze(args.zip_path, lookup, args.source, args.profile)
         root = find_game(args.profile, args.game)
         if args.command == "setup-native":
-            setup_native(root, args.source, args.profile)
+            setup_native(root, args.source, args.profile, takeover=args.takeover, trust_manifest=args.trust_manifest)
             return 0
         if args.command == "doctor":
             return doctor(root, args.profile)
@@ -1549,7 +1998,7 @@ def main():
                     if len(ports) == 1:
                         plugin = next(iter(ports))
                     else:
-                        raise ModError(tr("请指定插件名：") + "、".join(sorted(ports)))
+                        raise ModError(tr("请指定插件名：") + SEP_LIST.join(sorted(ports)))
                 port = ports.get(plugin.casefold())
                 if port is None:
                     raise ModError(tr("port-kit/ports 中没有 {p0} 的移植项目").format(p0=plugin))

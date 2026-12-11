@@ -75,7 +75,9 @@ def history(root):
             continue
         journal = installer.game_path(state, child.name + "/journal.json")
         if journal.is_file():
-            data = json.loads(journal.read_text(encoding="utf-8"))
+            data = installer.read_journal(journal)
+            if data is None:
+                continue
             records.append({
                 "id": child.name,
                 "status": data["status"],
@@ -84,6 +86,24 @@ def history(root):
                 "files": [{"path": row["path"], "replace": row["old"] is not None} for row in data["files"]],
             })
     return sorted(records, key=lambda record: record["date"], reverse=True)
+
+
+def framework_state(root, profile):
+    """Current framework status plus whether this manager recorded the setup."""
+    if profile != "native":
+        return None
+    installed, missing = [], []
+    for name, markers in installer.MAC_MARKERS.items():
+        if all(installer.game_path(root, marker).exists() for marker in markers):
+            installed.append(name)
+        else:
+            missing.append(name)
+    return {"installed": sorted(installed), "missing": sorted(missing),
+            "tracked": installer.setup_tracked(root)}
+
+
+def with_history(root, profile):
+    return {"history": history(root), "frameworks": framework_state(root, profile)}
 
 
 def version_report(root, profile):
@@ -133,6 +153,9 @@ def execute(request, output):
     if command == "ai-search":
         import ai_port
         return ai_port.upstreams(request)
+    if command == "ai-models":
+        import ai_port
+        return ai_port.list_models(request)
     if command == "scan":
         root = None
         try:
@@ -142,6 +165,19 @@ def execute(request, output):
         return {"packages": catalog(source, files, root, profile), "message": tr("扫描完成")}
     if command == "port":
         action = request.get("portAction") or request.get("action")
+        if action in ("import", "export"):
+            import ai_port
+            if action == "import":
+                return ai_port.import_port(request)
+            return ai_port.export_port(request)
+        if action == "classify":
+            zip_path = Path(request["zip"])
+            code = installer.mod_classify(zip_path, source, None, profile)
+            return {"ok": code == 0,
+                    "port": {"action": "classify", "code": code, "zip": str(zip_path),
+                             "lines": output.getvalue().splitlines()},
+                    "message": tr("此 Mod 可以直接转换为 Mac 版。") if code == 0
+                    else tr("需要额外处理，见报告。")}
         if action == "analyze":
             zip_path = Path(request["zip"])
             lookup = None
@@ -155,17 +191,25 @@ def execute(request, output):
                                          "lines": output.getvalue().splitlines()},
                     "message": tr("接口分析完成")}
     root = installer.find_game(profile, Path(request["game"]) if request.get("game") else None)
-    if command in ("ai-propose", "ai-build"):
+    if command in ("ai-propose", "ai-build", "ai-generate"):
         import ai_port
         if profile != "native":
             raise installer.ModError(tr("请先选择 Steam Mac 原生版。"))
         if command == "ai-propose":
             return ai_port.propose(request, root)
-        return ai_port.build(request, root, source)
+        if command == "ai-build":
+            return ai_port.build(request, root, source)
+        return ai_port.generate(request, root, source)
     if command == "setup-native":
-        installer.setup_native(root, source, profile)
-        return {"message": output.getvalue().strip().splitlines()[-1], "report": version_report(root, profile),
-                "history": history(root)}
+        takeover = request.get("takeover") is True
+        try:
+            installer.setup_native(root, source, profile, takeover=takeover,
+                                   trust_manifest=request.get("trustManifest") is True)
+        except installer.SetupConflict as conflict:
+            return {"ok": False, "conflict": True, "message": str(conflict)}
+        lines = output.getvalue().strip().splitlines()
+        return {"message": lines[-1] if lines else tr("Mac 前置已就绪。"),
+                "details": lines, "report": version_report(root, profile), **with_history(root, profile)}
     report = version_report(root, profile)
     if command == "port":
         action = request.get("portAction") or request.get("action")
@@ -193,24 +237,27 @@ def execute(request, output):
     if command == "doctor":
         code = installer.doctor(root, profile)
         details = output.getvalue().splitlines()[1:]
-        return {"ok": code == 0, "path": str(root), "history": history(root), "report": report,
+        return {"ok": code == 0, "path": str(root), **with_history(root, profile), "report": report,
                 "message": tr("游戏与前置检查完成") if code == 0 else tr("请检查游戏和前置（见更新状态页）"),
                 "details": details}
     if command == "status":
         code = installer.status(root, profile)
-        return {"ok": True, "path": str(root), "report": report, "history": history(root),
+        return {"ok": True, "path": str(root), "report": report, **with_history(root, profile),
                 "status": output.getvalue().splitlines(), "message": tr("更新状态已刷新")}
     if command == "history":
-        return {"history": history(root), "report": report, "message": tr("已刷新安装记录")}
+        return {"report": report, "message": tr("已刷新安装记录"), **with_history(root, profile)}
     if command == "play":
         return launch(root, profile)
     if command == "rollback":
-        installer.rollback(root, request["transaction"])
-        return {"history": history(root), "message": tr("已回退所选安装")}
+        transaction = request.get("transaction")
+        if not isinstance(transaction, str) or not re.fullmatch("[0-9a-f]{32}", transaction):
+            raise installer.ModError(tr("未指定要回退的安装记录。"))
+        installer.rollback(root, transaction)
+        return {"message": tr("已回退所选安装"), **with_history(root, profile)}
     if command == "reset":
         installer.reset(root)
         lines = output.getvalue().splitlines()
-        return {"history": history(root), "report": report,
+        return {"report": report, **with_history(root, profile),
                 "message": lines[-1] if lines else tr("已重置")}
     if command not in ("plan", "install"):
         raise installer.ModError(tr("未知操作"))
@@ -232,7 +279,7 @@ def execute(request, output):
                 "warnings": warnings, "report": report,
                 "message": tr("预览完成") if changes else tr("选中的文件已齐全")}
     installer.install(root, entries, request.get("replace", False), profile, request.get("expected", []))
-    return {"history": history(root), "warnings": warnings, "report": report,
+    return {"warnings": warnings, "report": report, **with_history(root, profile),
             "message": output.getvalue().strip().splitlines()[-1]}
 
 
@@ -244,7 +291,14 @@ def main():
             data = execute(request, output)
         result = {"ok": True, **data}
     except RECOVERABLE as error:
-        result = {"ok": False, "message": str(error)}
+        if isinstance(error, OSError) and not isinstance(error, installer.ModError):
+            result = {"ok": False, "message": tr("文件或目录访问失败：{detail}").format(detail=error)}
+        else:
+            result = {"ok": False, "message": str(error)}
+    except Exception as error:  # never show a raw traceback in the window
+        import traceback
+        traceback.print_exc(file=sys.stderr)
+        result = {"ok": False, "message": tr("操作失败：{detail}").format(detail=error)}
     print(json.dumps(result, ensure_ascii=False))
 
 

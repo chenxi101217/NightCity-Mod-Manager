@@ -1,2 +1,4 @@
 "CFBundleDisplayName" = "Night City Mod Manager";
-"NSDesktopFolderUsageDescription" = "读取所选文件夹中的 Mod 压缩包。";
+"NSDesktopFolderUsageDescription" = "读取你所选的 Mod 压缩包。";
+"NSDocumentsFolderUsageDescription" = "读取并写入「文稿」文件夹中的 Mod 文件。";
+"NSDownloadsFolderUsageDescription" = "读取下载到「下载」文件夹的 Mod 压缩包。";
