@@ -2,7 +2,7 @@
 
 **A Cyberpunk 2077 mod manager for Apple Silicon Macs.** Preview file changes, install and roll back mods, and convert supported packages for the native Steam Mac edition. The CrossOver profile manages mods for the Windows edition.
 
-[**Download for Apple Silicon**](https://github.com/chenxi101217/NightCity-Mod-Manager/releases/download/v3.0.0-rc.1/NightCity-Mod-Manager-3.0.0-rc.1-arm64.zip) · [Release notes and checksums](https://github.com/chenxi101217/NightCity-Mod-Manager/releases/tag/v3.0.0-rc.1) · [简体中文](README.zh-CN.md)
+[**Download for Apple Silicon**](https://github.com/chenxi101217/NightCity-Mod-Manager/releases/download/v3.0.0-rc.1/NightCity-Mod-Manager-3.0.0-rc.1-arm64.zip) · [Release notes and checksums](https://github.com/chenxi101217/NightCity-Mod-Manager/releases/tag/v3.0.0-rc.1) · [简体中文](README.zh-CN.md) · [Repository files](#repository-files)
 
 **3.0.0-rc.1 · Public prerelease · macOS 26 or later.** Compatibility varies by mod and game build.
 
@@ -68,5 +68,18 @@ python3 installer/cp2077_mods.py --profile native port analyze "Example.zip"
 ```
 
 See [release and verification](docs/RELEASE.md) for packaging, tests, limitations and GitHub release steps. Original manager code is distributed under [MIT](LICENSE). Bundled components have [separate notices](licenses/NOTICE.md). Cyberpunk 2077 belongs to CD PROJEKT RED. This is an independent community tool.
+
+## Repository files
+
+| Path | Contents |
+| --- | --- |
+| [docs/](docs/) | Release verification, game updates, and Mac porting guides |
+| [CHANGELOG.md](CHANGELOG.md) | Changes by version |
+| [LICENSE](LICENSE) and [licenses/](licenses/) | MIT license for the project and notices for bundled components |
+| [app/](app/) | macOS interface, app resources, and build script |
+| [installer/](installer/) | Mod preview, installation, rollback, and conversion logic |
+| [port-kit/](port-kit/) | RED4ext SDK headers and a sample Mac plugin |
+| [tests/](tests/) | Automated checks for the installer, porting, and localization |
+| [scripts/](scripts/) and [.github/](.github/) | Packaging and verification scripts, GitHub workflows, and the issue template |
 
 This project was developed with AI assistance.

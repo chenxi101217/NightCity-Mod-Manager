@@ -2,7 +2,7 @@
 
 **面向 Apple Silicon Mac 的 Cyberpunk 2077 Mod 管理器。** 安装前可预览文件改动，安装后可通过记录回退。支持转换部分 Mod 为原生 Steam Mac 安装包，也能管理 CrossOver 瓶内 Windows 版的 Mod。
 
-[**下载 Apple Silicon 版**](https://github.com/chenxi101217/NightCity-Mod-Manager/releases/download/v3.0.0-rc.1/NightCity-Mod-Manager-3.0.0-rc.1-arm64.zip) · [发布说明和校验文件](https://github.com/chenxi101217/NightCity-Mod-Manager/releases/tag/v3.0.0-rc.1) · [English](README.md)
+[**下载 Apple Silicon 版**](https://github.com/chenxi101217/NightCity-Mod-Manager/releases/download/v3.0.0-rc.1/NightCity-Mod-Manager-3.0.0-rc.1-arm64.zip) · [发布说明和校验文件](https://github.com/chenxi101217/NightCity-Mod-Manager/releases/tag/v3.0.0-rc.1) · [English](README.md) · [文件导览](#文件导览)
 
 **3.0.0-rc.1 · 公开测试版 · macOS 26 或更高版本。** 兼容性因 Mod 和游戏版本而异。
 
@@ -62,5 +62,18 @@ TEST_APP="$PWD/dist/Night City Mod Manager.app" python3 -B -m unittest discover 
 ```
 
 命令行使用示例为 `python3 installer/cp2077_mods.py --profile native doctor`。环境变量 `NIGHTCITY_LANG=zh` 或 `en` 可选择输出语言。[发布与校验（英文）](docs/RELEASE.md) · [MIT 许可](LICENSE)
+
+## 文件导览
+
+| 路径 | 用途 |
+| --- | --- |
+| [docs/](docs/) | 发布校验、游戏更新和 Mac 移植指南 |
+| [CHANGELOG.md](CHANGELOG.md) | 各版本的更新记录 |
+| [LICENSE](LICENSE) 和 [licenses/](licenses/) | 项目的 MIT 许可证及随附组件的许可说明 |
+| [app/](app/) | macOS 界面、应用资源和构建脚本 |
+| [installer/](installer/) | Mod 的预览、安装、回退和转换逻辑 |
+| [port-kit/](port-kit/) | RED4ext SDK 头文件和 Mac 插件示例 |
+| [tests/](tests/) | 安装、移植和界面语言的自动化检查 |
+| [scripts/](scripts/) 和 [.github/](.github/) | 打包与校验脚本、GitHub 工作流和问题反馈模板 |
 
 本项目在开发过程中使用了 AI 辅助。
