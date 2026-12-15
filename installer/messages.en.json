@@ -348,5 +348,12 @@
   "此 REDmod 包含无法移植的运行时文件。": "This REDmod contains runtime files that cannot be converted.",
   "回退记录损坏或不可读，请检查备份。": "The rollback record is damaged or unreadable. Check your backups.",
   "草稿已通过编译和加载器检查（{rounds} 轮），尚未验证游戏内行为。": "The draft compiled and passed the loader check in {rounds} rounds. In-game behavior is unverified.",
-  "请使用 HTTPS，地址中不能包含账号、密码、查询参数或片段。仅本机可使用 HTTP。": "Use HTTPS without credentials, query parameters or fragments. HTTP is only allowed on loopback."
+  "请使用 HTTPS，地址中不能包含账号、密码、查询参数或片段。仅本机可使用 HTTP。": "Use HTTPS without credentials, query parameters or fragments. HTTP is only allowed on loopback.",
+  "文件冲突，请取消选择冲突的包，然后重新预览。": "Resolve file conflicts by deselecting conflicting packages, then preview again.",
+  "已清理已验证的下载缓存。": "Cleared verified downloads.",
+  "已刷新存储用量。": "Storage usage updated.",
+  "无法识别当前应用版本。": "The current app version is invalid.",
+  "当前更新通道暂无可用版本。": "No releases are available on this channel.",
+  "当前通道未发现更高版本。": "No newer version found on this channel.",
+  "发现应用新版本 {tag}": "A new version is available: {tag}"
 }

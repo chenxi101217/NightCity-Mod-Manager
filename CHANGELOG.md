@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.0.0-rc.3 (local candidate, build 29)
+
+- Show progress counts for package scans, file verification, staging, file writes and recovery. Keep the diagnostic stream separate from replies.
+- List conflicting file paths and their source packages together. Deselect a source to preview the remaining selection.
+- Add batch selection, sorting, keyboard shortcuts and package context menus. Use **Files differ** for local mismatches.
+- Add a settings panel with storage reporting, verified download cleanup, manual stable or prerelease update checks and optional Dock alerts.
+- Provide expanded error details, common-path masking and a local diagnostic summary that excludes file names, raw logs and credentials.
+
 ## 3.0.0-rc.2 (local candidate, build 28)
 
 - Check file size and CRC for every library item. Compare source and destination SHA-256 digests against the preview before committing changes.

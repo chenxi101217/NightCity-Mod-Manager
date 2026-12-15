@@ -4,6 +4,8 @@ from contextlib import redirect_stdout
 from datetime import datetime
 import io
 import json
+import os
+import stat
 from pathlib import Path, PurePosixPath
 import re
 import subprocess
@@ -34,6 +36,7 @@ def catalog(source, imported, root=None, profile="crossover"):
     if not entries:
         raise installer.ModError(tr("没有找到 ZIP。请选择包含“mods”和“前置mods”的来源文件夹，或添加 ZIP。"))
     packages = []
+    installer.progress("scan", 0, len(entries))
     for path, group in entries.items():
         state = "unknown"
         try:
@@ -62,6 +65,7 @@ def catalog(source, imported, root=None, profile="crossover"):
             errors, needs, framework, title, state = [str(error)], [], None, path.stem, "invalid"
         packages.append({"path": str(path), "title": title, "group": group, "errors": errors,
                          "needs": needs, "framework": framework, "state": state})
+        installer.progress("scan", len(packages), len(entries))
     return packages
 
 
@@ -156,10 +160,94 @@ def launch(root, profile):
     return {"message": tr("启动命令已结束")}
 
 
+def storage_report(request, clear=False):
+    """Count tracked backups. Only verified, pinned downloads are eligible for cleanup."""
+    cache = installer.setup_cache_dir()
+    cache_size = backups = 0
+    known = False
+    if cache.is_dir() and not cache.is_symlink() and not cache.parent.is_symlink():
+        for url, expected, _ in installer.NATIVE_RELEASES:
+            candidate = cache / url.rsplit("/", 1)[-1]
+            try:
+                entry = candidate.lstat()
+                if not stat.S_ISREG(entry.st_mode) or installer.digest(candidate) != expected:
+                    continue
+                if clear:
+                    current = candidate.lstat()
+                    if (current.st_ino, current.st_dev, current.st_ctime_ns) == (
+                            entry.st_ino, entry.st_dev, entry.st_ctime_ns):
+                        candidate.unlink()
+                        continue
+                cache_size += entry.st_size
+            except FileNotFoundError:
+                continue
+    try:
+        root = installer.find_game(request["profile"], Path(request["game"]) if request.get("game") else None)
+        state = installer.game_path(root, installer.STATE)
+        for record in installer.history_entries(state):
+            folder = installer.game_path(state, record["id"] + "/backup")
+            if folder.is_dir():
+                for base, _, files in os.walk(folder, followlinks=False):
+                    for name in files:
+                        entry = (Path(base) / name).lstat()
+                        if stat.S_ISREG(entry.st_mode):
+                            backups += entry.st_size
+        known = True
+    except RECOVERABLE:
+        pass
+    return {"storage": {"cache": cache_size, "backups": backups if known else None},
+            "message": tr("已清理已验证的下载缓存。") if clear else tr("已刷新存储用量。")}
+
+
+def release_key(tag):
+    if not isinstance(tag, str):
+        return None
+    match = re.fullmatch(r"v?([0-9]{1,8})\.([0-9]{1,8})\.([0-9]{1,8})(?:-(alpha|beta|rc)\.([0-9]{1,8}))?", tag)
+    if not match:
+        return None
+    major, minor, patch, stage, number = match.groups()
+    return int(major), int(minor), int(patch), ("alpha", "beta", "rc", None).index(stage), int(number or 0)
+
+
+def app_update(request):
+    current = release_key(request.get("currentVersion"))
+    if current is None:
+        raise installer.ModError(tr("无法识别当前应用版本。"))
+    run = subprocess.run(["/usr/bin/curl", "--disable", "--silent", "--fail", "--connect-timeout", "5",
+                          "--max-time", "15", "--max-filesize", "4194304",
+                          "https://api.github.com/repos/chenxi101217/NightCity-Mod-Manager/releases?per_page=100"],
+                         capture_output=True, text=True)
+    try:
+        releases = json.loads(run.stdout) if not run.returncode else None
+    except ValueError:
+        releases = None
+    if not isinstance(releases, list):
+        raise installer.ModError(tr("GitHub 查询失败，请检查网络或稍后重试。"))
+    matches = []
+    for entry in releases:
+        if not isinstance(entry, dict) or entry.get("draft"):
+            continue
+        tag = entry.get("tag_name")
+        key = release_key(tag)
+        if not key or ((entry.get("prerelease") or key[3] != 3) and request.get("includeBeta") is not True):
+            continue
+        matches.append((key, tag))
+    if not matches:
+        return {"message": tr("当前更新通道暂无可用版本。")}
+    key, tag = max(matches)
+    if key <= current:
+        return {"message": tr("当前通道未发现更高版本。")}
+    return {"message": tr("发现应用新版本 {tag}").format(tag=tag), "releaseTag": tag}
+
+
 def execute(request, output):
     command, profile = request["command"], request["profile"]
     source = Path(request["source"])
     files = request.get("files", [])
+    if command in ("storage", "clear-cache"):
+        return storage_report(request, clear=command == "clear-cache")
+    if command == "app-update":
+        return app_update(request)
     if command == "ai-search":
         import ai_port
         return ai_port.upstreams(request)
@@ -302,6 +390,9 @@ def main():
         with redirect_stdout(output):
             data = execute(request, output)
         result = {"ok": True, **data}
+    except installer.DestinationConflict as error:
+        result = {"ok": False, "message": tr("文件冲突，请取消选择冲突的包，然后重新预览。"),
+                  "collisions": error.conflicts}
     except RECOVERABLE as error:
         if isinstance(error, OSError) and not isinstance(error, installer.ModError):
             result = {"ok": False, "message": tr("文件或目录访问失败：{detail}").format(detail=error)}

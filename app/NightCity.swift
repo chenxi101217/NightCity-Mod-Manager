@@ -145,7 +145,37 @@ struct AIDraft: Codable {
     let files: [String: String]
 }
 
+struct FileCollision: Decodable, Identifiable {
+    let path: String
+    let packages: [String]
+    var id: String { path }
+}
+
+struct TaskProgress: Decodable, Sendable {
+    let phase: String
+    let completed, total: Int
+    var label: String {
+        switch phase {
+        case "scan": tr("扫描安装包", "Scanning packages")
+        case "preview": tr("校验预览文件", "Verifying files")
+        case "stage": tr("暂存与备份", "Staging and backing up")
+        case "commit": tr("写入文件", "Writing files")
+        case "restore": tr("恢复文件", "Restoring files")
+        case "frameworks": tr("准备前置包", "Preparing frameworks")
+        default: tr("处理中", "Working")
+        }
+    }
+}
+
+struct StorageUsage: Decodable {
+    let cache: Int64
+    let backups: Int64?
+}
+
 struct Reply: Decodable {
+    var storage: StorageUsage? = nil
+    var releaseTag: String? = nil
+    var collisions: [FileCollision]? = nil
     var models: [String]? = nil
     var repositories: [String]? = nil
     var aiDraft: AIDraft? = nil
@@ -194,6 +224,8 @@ struct Request: Encodable {
     var endpoint: String? = nil
     var trustManifest: Bool? = nil
     var takeover: Bool? = nil
+    var currentVersion: String? = nil
+    var includeBeta: Bool? = nil
 }
 
 final class Cancellation: @unchecked Sendable {
@@ -232,7 +264,34 @@ final class Cancellation: @unchecked Sendable {
 }
 
 enum Backend {
-    static func call(_ request: Request, cancellation: Cancellation? = nil) -> Reply {
+    // Drain stderr concurrently. A verbose subprocess must never block the JSON response.
+    private static func readEvents(_ handle: FileHandle, report: @Sendable (TaskProgress) -> Void) -> String {
+        var buffer = Data()
+        var tail = Data()
+        while true {
+            let chunk = handle.availableData
+            guard !chunk.isEmpty else { break }
+            buffer.append(chunk)
+            while let end = buffer.firstIndex(of: 10) {
+                let line = buffer[..<end]
+                if let event = try? JSONDecoder().decode(TaskProgress.self, from: line),
+                   event.total > 0, (0...event.total).contains(event.completed) {
+                    report(event)
+                } else {
+                    tail.append(line)
+                    tail.append(10)
+                    tail = Data(tail.suffix(4096))
+                }
+                buffer.removeSubrange(...end)
+            }
+            if buffer.count > 16384 { buffer = Data(buffer.suffix(4096)) }
+        }
+        tail.append(buffer)
+        return String(decoding: tail.suffix(4096), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func call(_ request: Request, cancellation: Cancellation? = nil,
+                     report: @escaping @Sendable (TaskProgress) -> Void = { _ in }) async -> Reply {
         do {
             guard let resources = Bundle.main.resourceURL else {
                 return Reply(ok: false, message: tr("应用资源缺失，请重新解压 App。", "App resources are missing. Extract the release archive again."))
@@ -248,6 +307,7 @@ enum Backend {
             env["NIGHTCITY_PORT_KIT"] = request.portKit
             env["NIGHTCITY_LANG"] = preferredLanguage()
             env["PYTHONHOME"] = runtime.path
+            env["NIGHTCITY_PROGRESS"] = "1"
             process.environment = env
             let input = Pipe()
             let output = Pipe()
@@ -258,13 +318,19 @@ enum Backend {
             let payload = try JSONEncoder().encode(request)
             try process.run()
             cancellation?.attach(process)
-            try input.fileHandleForWriting.write(contentsOf: payload)
-            try input.fileHandleForWriting.close()
+            let stream = errors.fileHandleForReading
+            let reader = Task.detached { readEvents(stream, report: report) }
+            do {
+                try input.fileHandleForWriting.write(contentsOf: payload)
+                try input.fileHandleForWriting.close()
+            } catch {
+                try? input.fileHandleForWriting.close()
+                if process.isRunning { process.terminate() }
+                throw error
+            }
             let data = output.fileHandleForReading.readDataToEndOfFile()
-            let errorData = errors.fileHandleForReading.readDataToEndOfFile()
+            let errorText = await reader.value
             process.waitUntilExit()
-            let errorText = String(decoding: errorData, as: UTF8.self)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
             if cancellation?.cancelled == true && process.terminationReason == .uncaughtSignal {
                 return Reply(ok: false, message: tr("已取消操作", "Operation cancelled"))
             }
@@ -324,6 +390,10 @@ final class Model: ObservableObject {
         historySearch = ""
         detail = .history
     }
+    @Published var progress: TaskProgress?
+    private var operationID: UUID?
+    @Published var maintenanceReply: Reply?
+    @Published var updateReply: Reply?
     @Published var busy: String? = nil
     @Published var feedback: Reply? = nil
     @Published var frameworkState: FrameworkState? = nil
@@ -336,6 +406,9 @@ final class Model: ObservableObject {
     @Published var confirmInstall = false
     private(set) var retryTrustedManifest = false
     @Published var confirmSetup = false
+    @Published var showTools = false
+    @Published var showError = false
+    @Published var confirmClear = false
     @Published var confirmPlay = false
     @Published var confirmReset = false
     @Published var pendingRollback: Record? = nil
@@ -581,18 +654,47 @@ final class Model: ObservableObject {
     func perform(_ request: Request, cancellable: Bool = true) async -> Reply {
         cancellation.reset()
         cancelEnabled = cancellable
-        let token = cancellation
-        let reply = await Task.detached(priority: .userInitiated) {
-            Backend.call(request, cancellation: token)
-        }.value
+        let id = UUID()
+        operationID = id
+        progress = nil
+        let reply = await Backend.call(request, cancellation: cancellation) { [weak self] event in
+            Task { @MainActor [weak self] in
+                guard let self, self.operationID == id else { return }
+                self.progress = event
+                if event.phase == "commit" || event.phase == "restore" { self.cancelEnabled = false }
+            }
+        }
+        operationID = nil
+        if !NSApp.isActive && UserDefaults.standard.bool(forKey: "notify-in-dock")
+            && ["install", "setup-native", "rollback", "reset", "port", "ai-generate", "ai-build"].contains(request.command) {
+            NSApp.requestUserAttention(.informationalRequest)
+        }
+        progress = nil
         cancelEnabled = false
         if !reply.ok && ["install", "rollback", "reset", "setup-native"].contains(request.command) {
             let refresh = self.request("history")
-            let history = await Task.detached { Backend.call(refresh) }.value
+            let history = await Backend.call(refresh)
             records = history.history ?? records
             if needsRecovery { showRecovery() }
         }
         return reply
+    }
+
+    func refreshStorage(clear: Bool = false) async {
+        guard busy == nil else { return }
+        busy = tr("正在核对缓存和备份", "Checking downloads and backups")
+        maintenanceReply = await perform(request(clear ? "clear-cache" : "storage"), cancellable: !clear)
+        busy = nil
+    }
+
+    func checkAppUpdate(includeBeta: Bool) async {
+        guard busy == nil else { return }
+        busy = tr("正在检查应用更新", "Checking for app updates")
+        var input = request("app-update")
+        input.includeBeta = includeBeta
+        input.currentVersion = Bundle.main.object(forInfoDictionaryKey: "NightCityReleaseVersion") as? String
+        updateReply = await perform(input)
+        busy = nil
     }
 
     func cancelCurrent() {
@@ -834,6 +936,132 @@ final class Model: ObservableObject {
 
 struct InstallerView: View {
     @StateObject private var model = Model()
+    @AppStorage("hide-local-paths") private var hidePaths = false
+    @AppStorage("include-beta") private var includeBeta = false
+    @AppStorage("notify-in-dock") private var dockAlert = false
+
+    private func redact(_ text: String) -> String {
+        var result = text
+        let roots: [String?] = [model.game, model.doctor?.path, model.source, model.portOutput,
+                     model.aiSource, model.customKit, FileManager.default.homeDirectoryForCurrentUser.path]
+        for root in roots.compactMap({ $0 }).filter({ $0.count > 1 }).sorted(by: { $0.count > $1.count }) {
+            result = result.replacingOccurrences(of: root, with: "…")
+        }
+        if !model.aiKey.isEmpty { result = result.replacingOccurrences(of: model.aiKey, with: "[redacted]") }
+        return result.replacingOccurrences(of: #"/Users/[^/\s]+"#, with: "~", options: .regularExpression)
+            .replacingOccurrences(of: #"(?i)(bearer\s+|sk-)[a-z0-9._\-]+"#, with: "[redacted]", options: .regularExpression)
+    }
+
+    private func display(_ text: String) -> String { hidePaths ? redact(text) : text }
+
+    // Export only known fields. Do not include free-form logs, source, file names or credentials.
+    private var diagnosticSummary: String {
+        let os = ProcessInfo.processInfo.operatingSystemVersion
+        let states = ["installed", "updatable", "available", "invalid", "unknown"]
+        let counts = states.map { state in "\(state)=\(model.packages.filter { $0.state == state }.count)" }
+        let verdict = model.doctor?.report?.verdict ?? "unknown"
+        let status = ["ok", "mismatch", "missing"].contains(verdict) ? verdict : "unknown"
+        return [appName + " · " + appVersionLabel, "macOS \(os.majorVersion).\(os.minorVersion).\(os.patchVersion)",
+                "Profile = \(model.profile.rawValue)", "Compatibility = \(status)", counts.joined(separator: "  "),
+                "Transactions = \(model.records.count)", "Interrupted = \(model.records.filter(\.unfinished).count)"]
+            .joined(separator: "\n")
+    }
+
+    private func saveDiagnostics() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "NightCity-diagnostics.txt"
+        panel.allowedContentTypes = [.plainText]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try diagnosticSummary.write(to: url, atomically: true, encoding: .utf8)
+        } catch { NSAlert(error: error).runModal() }
+    }
+
+    private var toolsPanel: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text(tr("管理器设置", "Manager settings")).font(.title2.bold())
+                Spacer()
+                Button(tr("完成", "Done")) { model.showTools = false }.keyboardShortcut(.defaultAction)
+            }
+            GroupBox {
+                VStack(alignment: .leading, spacing: 9) {
+                    Toggle(tr("隐藏常用本机路径（截图时使用）", "Hide common local paths for screenshots"), isOn: $hidePaths)
+                    Toggle(tr("后台任务结束时在程序坞提醒", "Request Dock attention when background tasks finish"), isOn: $dockAlert)
+                    Text(tr("文件名、模组名和输入框仍可见。分享前请检查截图。", "File names, mod names and input fields remain visible. Check screenshots before sharing."))
+                        .font(.caption).foregroundStyle(.secondary)
+                }.padding(7).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                Label(tr("存储空间", "Storage"), systemImage: "internaldrive").font(.headline)
+                if let usage = model.maintenanceReply?.storage {
+                    let cache = ByteCountFormatter.string(fromByteCount: usage.cache, countStyle: .file)
+                    let backup = usage.backups.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "—"
+                    Text(tr("已验证的下载缓存  \(cache)     当前目录备份  \(backup)",
+                            "Verified downloads  \(cache)     Backups in this game folder  \(backup)"))
+                    Button(tr("清理下载缓存…", "Clear downloads…")) { model.confirmClear = true }
+                        .disabled(usage.cache == 0 || model.busy != nil)
+                }
+                if let reply = model.maintenanceReply { Text(display(reply.message)).font(.caption).foregroundStyle(.secondary) }
+                if let busy = model.busy { HStack { ProgressView().controlSize(.small); Text(busy).font(.caption) } }
+            }
+            Divider()
+            HStack {
+                Picker(tr("更新通道", "Update channel"), selection: $includeBeta) {
+                    Text(tr("稳定版", "Stable")).tag(false)
+                    Text(tr("包含测试版", "Include prereleases")).tag(true)
+                }.fixedSize().onChange(of: includeBeta) { _, _ in model.updateReply = nil }
+                Spacer()
+                Button(tr("检查应用更新", "Check for app updates")) {
+                    Task { await model.checkAppUpdate(includeBeta: includeBeta) }
+                }
+            }.disabled(model.busy != nil)
+            if let reply = model.updateReply {
+                HStack {
+                    Text(display(reply.message)).font(.subheadline)
+                    if let tag = reply.releaseTag, let url = URL(string: "https://github.com/chenxi101217/NightCity-Mod-Manager/releases/tag/" + tag) {
+                        Link(tr("查看发布说明", "View release"), destination: url)
+                    }
+                }
+            }
+            Divider()
+            Text(tr("诊断摘要", "Diagnostic summary")).font(.headline)
+            Text(verbatim: diagnosticSummary).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+            HStack {
+                Button(tr("保存以上摘要…", "Save summary…")) { saveDiagnostics() }
+                Spacer()
+                Link(tr("前往 GitHub 反馈", "Report an issue on GitHub"),
+                     destination: URL(string: "https://github.com/chenxi101217/NightCity-Mod-Manager/issues/new/choose")!)
+            }
+        }
+        .padding(24).frame(width: 570)
+        .task { await model.refreshStorage() }
+        .alert(tr("清理已验证的下载缓存？", "Clear verified downloads?"), isPresented: $model.confirmClear) {
+            Button(tr("取消", "Cancel"), role: .cancel) {}
+            Button(tr("清理", "Clear"), role: .destructive) { Task { await model.refreshStorage(clear: true) } }
+        } message: {
+            Text(tr("仅移除与内置校验值匹配的前置下载包。保留备份、安装记录和来源文件。以后可能需要重新下载。",
+                    "Only downloaded framework ZIPs matching the built-in checksums will be removed. Backups, history and source files stay in place. Future setup may need to download these files again."))
+        }
+    }
+
+    private var errorPanel: some View {
+        let text = ([model.feedback?.message ?? ""] + (model.feedback?.details ?? [])).joined(separator: "\n")
+        return VStack(alignment: .leading, spacing: 16) {
+            Label(tr("操作详情", "Operation details"), systemImage: "exclamationmark.triangle").font(.title2.bold())
+            ScrollView {
+                Text(verbatim: display(text)).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+            }.frame(minHeight: 100, maxHeight: 320)
+            HStack {
+                Button(tr("复制并隐藏常用路径", "Copy with common paths hidden")) {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(redact(text), forType: .string)
+                }
+                Spacer()
+                Button(tr("关闭", "Close")) { model.showError = false }.keyboardShortcut(.defaultAction)
+            }
+        }.padding(24).frame(width: 560)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -864,6 +1092,8 @@ struct InstallerView: View {
         .tint(accent)
         .environment(\.locale, Locale(identifier: model.language == "zh" ? "zh-Hans" : "en"))
         .task { await model.start() }
+        .sheet(isPresented: $model.showTools) { toolsPanel }
+        .sheet(isPresented: $model.showError) { errorPanel }
         .alert(tr("安装所选 Mod？", "Install the selected mods?"), isPresented: $model.confirmInstall) {
             Button(tr("取消", "Cancel"), role: .cancel) {}
             Button(tr("确认安装", "Install")) {
@@ -911,7 +1141,7 @@ struct InstallerView: View {
                 Task { await model.setupNative(takeover: true, trustManifest: model.retryTrustedManifest) }
             }
         } message: {
-            Text(model.setupConflict?.message ?? "")
+            Text(display(model.setupConflict?.message ?? ""))
         }
         .alert(tr("启动游戏？", "Launch the game?"), isPresented: $model.confirmPlay) {
             Button(tr("取消", "Cancel"), role: .cancel) {}
@@ -955,6 +1185,10 @@ struct InstallerView: View {
                 Text(appVersionLabel).font(.subheadline).foregroundStyle(.secondary)
             }
             Spacer()
+            Button { model.maintenanceReply = nil; model.showTools = true } label: {
+                Label(tr("管理器设置", "Manager settings"), systemImage: "gearshape").labelStyle(.iconOnly)
+            }
+            .disabled(model.busy != nil).keyboardShortcut(",").help(tr("管理器设置", "Manager settings"))
             Picker("Language / 语言", selection: Binding(get: { model.language }, set: { language in
                 model.language = language
                 Task { await model.refreshForLanguage() }
@@ -964,7 +1198,7 @@ struct InstallerView: View {
             }
             .labelsHidden().fixedSize().disabled(model.busy != nil)
             .accessibilityLabel(tr("界面语言", "Interface language"))
-            Label(headerStatus, systemImage: headerIcon)
+            Label(display(headerStatus), systemImage: headerIcon)
                 .font(.subheadline).foregroundStyle(headerColor)
             if model.busy != nil && model.cancelEnabled {
                 Button(tr("取消", "Cancel")) { model.cancelCurrent() }
@@ -1099,13 +1333,13 @@ struct InstallerView: View {
 
     private func pathLine(_ value: String) -> some View {
         Label {
-            Text(value).font(.system(size: 12, design: .monospaced))
+            Text(display(value)).font(.system(size: 12, design: .monospaced))
                 .lineLimit(2).truncationMode(.middle).textSelection(.enabled)
         } icon: {
             Image(systemName: "folder").foregroundStyle(accent)
         }
         .foregroundStyle(.secondary)
-        .help(value)
+        .help(display(value))
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -1118,8 +1352,10 @@ struct InstallerView: View {
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button(tr("扫描来源", "Rescan")) { Task { await model.scan() } }
+                libraryActions
+                Button(tr("扫描来源", "Rescan")) { Task { await model.scan() } }.keyboardShortcut("r")
                 Button { selectZIPs() } label: { Label(tr("添加 ZIP…", "Add ZIPs…"), systemImage: "plus") }
+                    .keyboardShortcut("o")
             }
             .disabled(model.busy != nil)
             HStack {
@@ -1153,12 +1389,39 @@ struct InstallerView: View {
         .padding(.horizontal, 22).padding(.vertical, 18)
     }
 
+    private var libraryActions: some View {
+        let visible = modPackages.filter { $0.errors.isEmpty }
+        return Menu {
+            Button(tr("勾选筛选结果中的可用 Mod", "Select all matching mods")) {
+                model.selected.formUnion(visible.map(\.path))
+                model.resetPreview()
+            }.disabled(visible.isEmpty)
+            Button(tr("仅勾选文件有差异的 Mod", "Select only differing mods")) {
+                model.selected = Set(visible.filter { $0.state == "updatable" }.map(\.path))
+                model.resetPreview()
+            }.disabled(!visible.contains { $0.state == "updatable" })
+            Button(tr("清空选择", "Clear selection")) {
+                model.selected.removeAll()
+                model.resetPreview()
+            }.disabled(model.selected.isEmpty)
+            Divider()
+            Toggle(tr("按名称排序", "Sort by name"), isOn: $sortByName)
+        } label: {
+            Label(tr("管理", "Manage"), systemImage: "checklist")
+        }.fixedSize()
+    }
+
+    @AppStorage("library-sort-name") private var sortByName = false
+    private func ordered(_ packages: [Package]) -> [Package] {
+        sortByName ? packages.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending } : packages
+    }
+
     private var modPackages: [Package] {
-        model.packages.filter { !$0.isFramework && matches($0) }
+        ordered(model.packages.filter { !$0.isFramework && matches($0) })
     }
 
     private var frameworkPackages: [Package] {
-        model.packages.filter { $0.isFramework && matches($0) }
+        ordered(model.packages.filter { $0.isFramework && matches($0) })
     }
 
     private var selectedNeeds: [String] {
@@ -1178,7 +1441,7 @@ struct InstallerView: View {
     private func stateBadge(_ state: String?) -> (label: String, color: Color, icon: String) {
         switch state {
         case "installed": return (tr("已安装", "Installed"), accent, "checkmark.circle.fill")
-        case "updatable": return (tr("需更新", "Update needed"), Color.orange, "arrow.trianglehead.2.clockwise.rotate.90")
+        case "updatable": return (tr("文件有差异", "Files differ"), Color.orange, "arrow.trianglehead.2.clockwise.rotate.90")
         case "available": return (tr("可安装", "Available"), Color.secondary, "plus.circle")
         case "invalid": return (tr("不可用", "Unavailable"), Color.red, "xmark.circle.fill")
         default: return ("", Color.secondary, "")
@@ -1244,7 +1507,7 @@ struct InstallerView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(package.title).font(.system(size: 13, weight: .semibold))
                         .lineLimit(1).truncationMode(.middle)
-                    Text(packageCaption(package)).font(.caption)
+                    Text(display(packageCaption(package))).font(.caption)
                         .foregroundStyle(package.errors.isEmpty ? Color.secondary : Color.orange)
                         .lineLimit(2)
                 }
@@ -1252,7 +1515,7 @@ struct InstallerView: View {
             }
             .toggleStyle(.checkbox)
             .disabled(!package.errors.isEmpty)
-            .help(package.path)
+            .help(display(package.path))
             let badge = stateBadge(package.state)
             if !badge.label.isEmpty {
                 Label(badge.label, systemImage: badge.icon)
@@ -1268,6 +1531,29 @@ struct InstallerView: View {
             }
         }
         .padding(.horizontal, 13).padding(.vertical, 9)
+        .contentShape(Rectangle())
+        .contextMenu {
+            Button(tr("在 Finder 中显示", "Reveal in Finder")) {
+                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: package.path)])
+            }
+            Button(tr("查找安装记录", "Find in History")) {
+                model.historySearch = URL(fileURLWithPath: package.path).lastPathComponent
+                model.historyFilter = "all"
+                model.detail = .history
+            }
+            Button(tr("仅预览此包", "Preview only this package")) {
+                model.selected = [package.path]
+                Task { await model.prepare() }
+            }.disabled(!package.errors.isEmpty)
+            if package.group == "imported" {
+                Button(tr("从列表移除，保留原件", "Remove from list and keep file")) {
+                    model.imported.removeAll { $0 == package.path }
+                    model.selected.remove(package.path)
+                    model.resetPreview()
+                    Task { await model.scan() }
+                }
+            }
+        }
     }
 
     private func packageCaption(_ package: Package) -> String {
@@ -1302,19 +1588,18 @@ struct InstallerView: View {
         if let result = model.doctor {
             Button {
                 let lines = [result.message] + (result.details ?? []) + (result.status ?? [])
-                let home = FileManager.default.homeDirectoryForCurrentUser.path
                 NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(lines.joined(separator: "\n").replacingOccurrences(of: home + "/", with: "~/"), forType: .string)
+                NSPasteboard.general.setString(redact(lines.joined(separator: "\n")), forType: .string)
                 model.feedback = Reply(ok: true, message: tr("检查报告已复制", "Check report copied"))
             } label: {
                 Label(tr("复制检查报告", "Copy check report"), systemImage: "doc.on.doc")
             }
 
-            Label(result.message, systemImage: result.ok ? "checkmark.circle" : "exclamationmark.circle")
+            Label(display(result.message), systemImage: result.ok ? "checkmark.circle" : "exclamationmark.circle")
                 .font(.headline).foregroundStyle(result.ok ? accent : Color.orange)
                 .textSelection(.enabled)
             ForEach(Array((result.details ?? []).enumerated()), id: \.offset) { _, line in
-                Text(line).font(.subheadline).foregroundStyle(.secondary).textSelection(.enabled)
+                Text(display(line)).font(.subheadline).foregroundStyle(.secondary).textSelection(.enabled)
             }
             if model.profile == .native {
                 if let state = model.frameworkState, !state.missing.isEmpty {
@@ -1347,7 +1632,7 @@ struct InstallerView: View {
                 if let zip = model.portZip {
                     Text((zip as NSString).lastPathComponent)
                         .font(.caption).foregroundStyle(.secondary)
-                        .lineLimit(1).truncationMode(.middle).help(zip)
+                        .lineLimit(1).truncationMode(.middle).help(display(zip))
                 }
             }
             HStack {
@@ -1371,9 +1656,9 @@ struct InstallerView: View {
                 Button(tr("选择输出位置…", "Choose output folder…")) { model.choosePortOutput() }
                     .disabled(model.busy != nil)
                 if let output = model.portOutput {
-                    Label(output, systemImage: "folder")
+                    Label(display(output), systemImage: "folder")
                         .font(.caption).foregroundStyle(.secondary)
-                        .lineLimit(1).truncationMode(.middle).help(output)
+                        .lineLimit(1).truncationMode(.middle).help(display(output))
                     Button(tr("恢复默认", "Use default")) { model.portOutput = nil }
                         .disabled(model.busy != nil)
                 } else {
@@ -1396,7 +1681,7 @@ struct InstallerView: View {
                           : "")
             }
             if let result = model.portActionReply {
-                Label(result.message, systemImage: result.ok ? "checkmark.circle" : "exclamationmark.triangle")
+                Label(display(result.message), systemImage: result.ok ? "checkmark.circle" : "exclamationmark.triangle")
                     .font(.subheadline)
                     .foregroundStyle(result.ok ? Color.secondary : Color.orange)
                     .textSelection(.enabled)
@@ -1422,17 +1707,17 @@ struct InstallerView: View {
                 }
                 if let lines = result.lines {
                     ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                        Text(line).font(.system(size: 12, design: .monospaced))
+                        Text(display(line)).font(.system(size: 12, design: .monospaced))
                             .foregroundStyle(reportLineNeedsAttention(line) ? Color.orange : Color.secondary)
                             .textSelection(.enabled)
                     }
                 }
                 if let output = result.output {
-                    Label(result.complete == false ? tr("不完整移植包，无法安装：\(output)", "Incomplete port, installation blocked: \(output)") : tr("已生成：\(output)", "Created \(output)"), systemImage: result.complete == false ? "exclamationmark.triangle" : "shippingbox")
+                    Label(result.complete == false ? tr("不完整移植包，无法安装：\(display(output))", "Incomplete port, installation blocked: \(display(output))") : tr("已生成：\(display(output))", "Created \(display(output))"), systemImage: result.complete == false ? "exclamationmark.triangle" : "shippingbox")
                         .font(.subheadline).foregroundStyle(result.complete == false ? Color.orange : accent).textSelection(.enabled)
                 }
             } else if let result = model.portReply {
-                Label(result.message, systemImage: "exclamationmark.triangle")
+                Label(display(result.message), systemImage: "exclamationmark.triangle")
                     .foregroundStyle(Color.orange).textSelection(.enabled)
             }
             DisclosureGroup(tr("高级选项", "Advanced options")) {
@@ -1448,7 +1733,7 @@ struct InstallerView: View {
                         if picker.runModal() == .OK, let folder = picker.url { model.customKit = folder.path }
                     }
                     if let kit = model.customKit {
-                        Text(URL(fileURLWithPath: kit).lastPathComponent).lineLimit(1).help(kit)
+                        Text(URL(fileURLWithPath: kit).lastPathComponent).lineLimit(1).help(display(kit))
                         Button(tr("使用内置工具包", "Use bundled kit")) { model.customKit = nil }
                     }
                 }.disabled(model.busy != nil)
@@ -1464,7 +1749,7 @@ struct InstallerView: View {
                     Task { await model.searchSource() }
                 }.disabled(model.portZip == nil)
                 if let search = model.searchReply {
-                    Text(search.message)
+                    Text(display(search.message))
                     ForEach(search.repositories ?? [], id: \.self) { repo in
                         if let url = URL(string: "https://github.com/" + repo) { Link(repo, destination: url) }
                     }
@@ -1478,7 +1763,7 @@ struct InstallerView: View {
                                             "Select the folder containing the plugin's C++ sources.")
                         if picker.runModal() == .OK { model.aiSource = picker.url?.path }
                     }
-                    if let folder = model.aiSource { Text(URL(fileURLWithPath: folder).lastPathComponent).help(folder) }
+                    if let folder = model.aiSource { Text(URL(fileURLWithPath: folder).lastPathComponent).help(display(folder)) }
                 }
                 Picker(tr("模型服务", "Provider"), selection: $model.aiProvider) {
                     Text(tr("LM Studio（本机免费）", "LM Studio (free, local)")).tag("LM Studio")
@@ -1549,10 +1834,10 @@ struct InstallerView: View {
                            (model.aiProvider == "DeepSeek" && model.aiKey.isEmpty) ||
                            !model.customEndpointReady)
                 if let error = model.proposalError {
-                    Text(error).foregroundStyle(Color.orange).textSelection(.enabled)
+                    Text(display(error)).foregroundStyle(Color.orange).textSelection(.enabled)
                 }
                 if let draft = model.draftReply {
-                    Text(draft.message).textSelection(.enabled)
+                    Text(display(draft.message)).textSelection(.enabled)
                     if draft.aiDraft != nil {
                         ScrollView {
                             Text(verbatim: draft.details?.joined(separator: "\n") ?? "")
@@ -1565,9 +1850,9 @@ struct InstallerView: View {
                     }
                 }
                 if let result = model.buildReply {
-                    Text(result.message).textSelection(.enabled)
+                    Text(display(result.message)).textSelection(.enabled)
                     if let diagnostics = result.diagnostics {
-                        Text(verbatim: diagnostics).font(.caption).textSelection(.enabled)
+                        Text(verbatim: display(diagnostics)).font(.caption).textSelection(.enabled)
                     }
                     if result.ok, let path = result.path {
                         Button(tr("在 Finder 显示安装包", "Reveal package in Finder")) {
@@ -1587,17 +1872,17 @@ struct InstallerView: View {
                            (model.aiProvider == "DeepSeek" && model.aiKey.isEmpty) ||
                            !model.customEndpointReady)
                 if let result = model.generateReply {
-                    Text(result.message).textSelection(.enabled)
+                    Text(display(result.message)).textSelection(.enabled)
                     if let blockers = result.blockers, !blockers.isEmpty {
                         ForEach(blockers, id: \.self) { blocker in
-                            Label(blocker, systemImage: "exclamationmark.triangle")
+                            Label(display(blocker), systemImage: "exclamationmark.triangle")
                                 .font(.caption).foregroundStyle(Color.orange)
                                 .textSelection(.enabled)
                         }
                     }
                     if let details = result.details, !details.isEmpty {
                         ScrollView {
-                            Text(verbatim: details.joined(separator: "\n"))
+                            Text(verbatim: display(details.joined(separator: "\n")))
                                 .font(.system(.caption, design: .monospaced)).textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }.frame(height: 110)
@@ -1622,7 +1907,7 @@ struct InstallerView: View {
                 .font(.headline).foregroundStyle(report.verdictColor)
                 .textSelection(.enabled)
             if let error = report.error {
-                Text(error).font(.subheadline).foregroundStyle(.secondary).textSelection(.enabled)
+                Text(display(error)).font(.subheadline).foregroundStyle(.secondary).textSelection(.enabled)
             }
             if let version = report.gameVersion, report.gameUuid != nil {
                 Text(tr("游戏版本：\(version)", "Game version · \(version)")).font(.subheadline).foregroundStyle(.secondary).textSelection(.enabled)
@@ -1635,7 +1920,7 @@ struct InstallerView: View {
                 Text(note).font(.subheadline).foregroundStyle(report.verdictColor).textSelection(.enabled)
             }
             if let drift = report.drift {
-                Label(drift, systemImage: "arrow.up.arrow.down.circle")
+                Label(display(drift), systemImage: "arrow.up.arrow.down.circle")
                     .font(.subheadline.weight(.semibold)).foregroundStyle(Color.orange)
                     .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             }
@@ -1644,7 +1929,7 @@ struct InstallerView: View {
             if let lines = model.doctor?.status {
                 Rectangle().fill(divider).frame(height: 1)
                 ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                    Text(line).font(.system(size: 12, design: .monospaced))
+                    Text(display(line)).font(.system(size: 12, design: .monospaced))
                         .foregroundStyle(line.hasPrefix(tr("下一步", "Next")) || line.hasPrefix(tr("版本漂移", "Version change")) ? Color.orange : Color.secondary)
                         .textSelection(.enabled)
                 }
@@ -1657,9 +1942,32 @@ struct InstallerView: View {
 
     @ViewBuilder private var previewDetails: some View {
         if let result = model.preview {
-            Label(result.message, systemImage: result.ok ? "checkmark.circle" : "exclamationmark.circle")
+            Label(display(result.message), systemImage: result.ok ? "checkmark.circle" : "exclamationmark.circle")
                 .font(.headline).foregroundStyle(result.ok ? accent : Color.orange)
                 .textSelection(.enabled)
+            if let collisions = result.collisions {
+                ForEach(collisions) { conflict in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label(conflict.path, systemImage: "exclamationmark.triangle")
+                            .font(.system(.caption, design: .monospaced)).foregroundStyle(.orange).textSelection(.enabled)
+                        ForEach(conflict.packages, id: \.self) { path in
+                            HStack {
+                                Text(verbatim: URL(fileURLWithPath: path).lastPathComponent).help(display(path))
+                                Spacer()
+                                if model.selected.contains(path) {
+                                    Button(tr("取消选择", "Deselect")) {
+                                        model.selected.remove(path)
+                                        model.resetPreview()
+                                        if !model.selected.isEmpty { Task { await model.prepare() } }
+                                    }.disabled(model.busy != nil)
+                                } else {
+                                    Text(tr("自动依赖", "Dependency")).font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }.padding(10).background(panel, in: RoundedRectangle(cornerRadius: 8))
+                }
+            }
             if result.ok && model.activeChanges.isEmpty {
                 Text(tr("所选 Mod 的文件已全部就位，无需写入，安装按钮显示为“已安装齐全”。", "All selected files match the installed copies.")
                      + tr("如需强制重装，请先在「安装记录」页回退对应记录，再重新预览安装。", " To reinstall, roll back the matching entry in History and preview again."))
@@ -1825,13 +2133,25 @@ struct InstallerView: View {
     private var footer: some View {
         HStack(spacing: 10) {
             if let busy = model.busy {
-                ProgressView().controlSize(.small).accessibilityHidden(true)
-                Text(busy).font(.subheadline).foregroundStyle(.secondary)
+                if let progress = model.progress {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("\(progress.label)  \(progress.completed) / \(progress.total)")
+                            .font(.caption).monospacedDigit()
+                        ProgressView(value: Double(progress.completed), total: Double(progress.total))
+                            .progressViewStyle(.linear).frame(maxWidth: 260)
+                    }.help(busy)
+                } else {
+                    ProgressView().controlSize(.small).accessibilityHidden(true)
+                    Text(busy).font(.subheadline).foregroundStyle(.secondary).lineLimit(2).help(busy)
+                }
             } else if let feedback = model.feedback {
-                Label(feedback.message, systemImage: feedback.ok ? "checkmark.circle" : "exclamationmark.circle")
+                if !feedback.ok {
+                    Button(tr("详情", "Details")) { model.showError = true }
+                }
+                Label(display(feedback.message), systemImage: feedback.ok ? "checkmark.circle" : "exclamationmark.circle")
                     .font(.subheadline).lineLimit(2)
                     .foregroundStyle(feedback.ok ? Color.secondary : Color.orange)
-                    .help((feedback.details?.joined(separator: "\n") ?? "") + "\n" + feedback.message)
+                    .help(display((feedback.details?.joined(separator: "\n") ?? "") + "\n" + feedback.message))
             }
             Spacer()
             Button(tr("启动游戏", "Launch game")) { model.confirmPlay = true }

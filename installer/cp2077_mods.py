@@ -84,6 +84,22 @@ class ModError(Exception):
     pass
 
 
+class DestinationConflict(ModError):
+    def __init__(self, conflicts):
+        self.conflicts = list(conflicts.values())
+        super().__init__(tr("多个包写入同一个文件 {p0}").format(
+            p0="\n".join(row["path"] + " ← " + ", ".join(Path(p).name for p in row["packages"])
+                         for row in self.conflicts[:10])))
+
+
+def progress(phase, completed, total):
+    """Emit counts only. CLI output and the bridge response stay unchanged."""
+    if not total or os.environ.get("NIGHTCITY_PROGRESS") != "1":
+        return
+    if completed in (0, total) or completed % max(1, total // 100) == 0:
+        print(json.dumps(dict(phase=phase, completed=completed, total=total)), file=sys.stderr, flush=True)
+
+
 class SetupConflict(ModError):
     """Existing framework files that the manager never installed would be replaced."""
 
@@ -606,6 +622,7 @@ def setup_native(root, source, profile, takeover=False, trust_manifest=False):
                         for url, expected_hash, wrapper in NATIVE_RELEASES]
         total = len(releases)
         for index, (url, expected_hash, wrapper, offline) in enumerate(releases, 1):
+            progress("frameworks", index - 1, total)
             name = Path(offline).name
             archive_path = work / name
             cached = cache / name if cache is not None else None
@@ -783,6 +800,7 @@ def plan(args, root):
     binary, game_info = check_game(root, args.profile)
     packages = choose_packages(args, root, args.profile)
     destinations = {}
+    conflicts = {}
     print(tr("安装顺序 → ") + " → ".join(item.path.name for item in packages))
     if args.profile == "native":
         verdict, note = support_verdict(game_info, red4ext_info(root))
@@ -804,8 +822,13 @@ def plan(args, root):
                 raise ModError(tr("{p0} 是 Mac 原生包，不能装到 CrossOver").format(p0=item.path.name))
             key = folded(rel)
             if key in destinations:
-                raise ModError(tr("多个包写入同一个文件 {p0}").format(p0=rel))
-            destinations[key] = item.path, info, rel
+                first, _, target = destinations[key]
+                conflict = conflicts.setdefault(key, {"path": target, "packages": [str(first)]})
+                conflict["packages"].append(str(item.path))
+            else:
+                destinations[key] = item.path, info, rel
+    if conflicts:
+        raise DestinationConflict(conflicts)
     return destinations.values()
 
 
@@ -878,12 +901,15 @@ def preview_changes(root, entries):
     result = []
     with ExitStack() as stack:
         packs = {}
-        for source, info, rel, exists in changes(root, entries):
+        pending = changes(root, entries)
+        progress("preview", 0, len(pending))
+        for source, info, rel, exists in pending:
             if source not in packs:
                 packs[source] = stack.enter_context(ZipFile(source))
             old = digest(game_path(root, rel)) if exists else None
             with packs[source].open(info) as member:
                 result.append(preview_row(source, rel, old, stream_digest(member)))
+            progress("preview", len(result), len(pending))
     return result
 
 
@@ -931,7 +957,8 @@ def restore(root, transaction, data):
     journal = game_path(transaction, "journal.json")
     # A failed preflight must leave a completed installation untouched.
     write_json(journal, {**data, "status": "rolling-back"})
-    for rel, backup, current_hash, old_hash in reversed(actions):
+    progress("restore", 0, len(actions))
+    for index, (rel, backup, current_hash, old_hash) in enumerate(reversed(actions), 1):
         if backup is not None:
             temp = game_path(transaction, "restore-tmp")
             shutil.copy2(backup, temp)
@@ -944,6 +971,7 @@ def restore(root, transaction, data):
             target.unlink()
         else:
             temp.replace(target)
+        progress("restore", index, len(actions))
     write_json(journal, {**data, "status": "rolled-back", "rolledBackAt": time.time()})
 
 
@@ -1010,6 +1038,7 @@ def install(root, entries, replace, profile="crossover", expected=None, setup_ha
         try:
             with ExitStack() as stack:
                 packs = {}
+                progress("stage", 0, len(pending))
                 for source, info, rel, exists in pending:
                     if source not in packs:
                         packs[source] = stack.enter_context(ZipFile(source))
@@ -1032,18 +1061,21 @@ def install(root, entries, replace, profile="crossover", expected=None, setup_ha
                     if expected is not None and expected[len(rows)] != preview_row(source, rel, old_hash, new_hash):
                         raise ModError(tr("预览后文件状态发生变化，请重新预览再安装。"))
                     rows.append({"path": rel, "old": old_hash, "new": new_hash})
+                    progress("stage", len(rows), len(pending))
             data = {"status": "pending", "files": rows, "createdAt": time.time(),
                     "kind": "frameworks" if setup_hash is not None else "mods",
                     "sources": [] if setup_hash is not None else list(dict.fromkeys(p[0].name for p in pending))}
             write_json(journal, data)
             print(tr("回退编号 {p0}").format(p0=transaction.name), flush=True)
-            for row in rows:
+            progress("commit", 0, len(rows))
+            for index, row in enumerate(rows, 1):
                 rel = row["path"]
                 target = game_path(root, rel)
                 if (digest(target) if target.exists() else None) != row["old"]:
                     raise ModError(tr("安装期间有其他程序修改了 {p0}").format(p0=rel))
                 target.parent.mkdir(parents=True, exist_ok=True)
                 (transaction / "stage" / rel).replace(target)
+                progress("commit", index, len(rows))
             if profile == "native":
                 _, info = check_game(root, profile)
                 write_state(state, profile, info)

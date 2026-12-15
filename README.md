@@ -6,7 +6,7 @@
 
 **3.0.0-rc.1 · Public prerelease · macOS 26 or later.** Compatibility varies by mod and game build.
 
-**Local source build 3.0.0-rc.2** · The download above remains the public release. The local build checks large files by content and verifies each planned change again before writing. If something changed, preview again. After an interruption, open **History → Interrupted**, review the files and choose **Recover**. History also supports package, path and date searches. AI requests require confirmation for each task. Use HTTPS for remote model services.
+**Local source build 3.0.0-rc.3** · The download above remains the public release. The local build checks large files by content and verifies each planned change again before writing. If something changed, preview again. After an interruption, open **History → Interrupted**, review the files and choose **Recover**. History also supports package, path and date searches. AI requests require confirmation for each task. Use HTTPS for remote model services.
 
 ![English app window showing two selected packages, install order and a file that will be backed up](docs/preview-en.png)
 
@@ -39,7 +39,14 @@ If existing framework files differ, review the listed paths before choosing **Ad
 | Game checks | Bundle version, binary UUID, loader support and framework files | Executable version and framework files |
 | Package compatibility | Rejects Windows plugin binaries | Rejects native dylibs and Mac-only archives |
 
-History lists only installations this manager performed; the Mac framework setup is shown separately, and frameworks installed by another tool are marked as installed-but-untracked so they do not look missing. Game checks, status and previews are read-only. Installation state is shared by tools targeting the same game directory. For large assets the library uses a quick size check. Preview verifies file contents before writing. **Update needed** compares a local ZIP with installed files. The manager runs locally and requires no service account.
+History lists only installations this manager performed; the Mac framework setup is shown separately, and frameworks installed by another tool are marked as installed-but-untracked so they do not look missing. Game checks, status and previews are read-only. Installation state is shared by tools targeting the same game directory. The local build checks size and CRC even for large assets. **Files differ** means the installed files differ from the ZIP or some files are missing. The label does not imply that the ZIP is newer. The manager runs locally and requires no service account.
+
+## Local build controls
+
+- **Manage** selects matching mods or clears the selection. Use **⌘O** to add ZIPs and **⌘R** to rescan. Control-click a package to preview it alone, find its history or reveal it in Finder.
+- A conflicting preview lists all packages targeting the same path. Deselect a conflicting package to preview the remaining selection. No files are overwritten during preview.
+- Open **Manager settings** with **⌘,** to review storage, clear verified framework downloads or choose an update channel. The app checks GitHub only when you request an app update. It never installs an update automatically.
+- Hide common local paths before taking screenshots. File names and text fields remain visible. Review the diagnostic summary before saving it. Sharing the summary is a separate step.
 
 ## Converting a mod
 

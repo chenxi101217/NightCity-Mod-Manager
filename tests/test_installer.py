@@ -88,6 +88,25 @@ class InstallerTest(unittest.TestCase):
         self.assertEqual(self.first.read_bytes(), b"RDARold")
         self.assertEqual(self.call("history")["history"], [])
 
+    def test_conflict_report_lists_all_sources_and_targets(self):
+        other = self.pack.with_name("Other.zip")
+        with ZipFile(other, "w") as archive:
+            archive.writestr("archive/pc/mod/Lights.archive", b"RDARa")
+            archive.writestr("archive/pc/mod/metro.archive", b"RDARb")
+        result = self.call("plan", files=[str(self.pack), str(other)])
+        self.assertFalse(result["ok"])
+        self.assertEqual(len(result["collisions"]), 2)
+        for collision in result["collisions"]:
+            self.assertCountEqual(collision["packages"], [str(self.pack), str(other)])
+        self.assertEqual(self.first.read_bytes(), b"RDARold")
+        self.assertFalse(self.second.exists())
+
+    def test_progress_stream_keeps_json_response_intact(self):
+        with patch.dict(os.environ, NIGHTCITY_PROGRESS="1"):
+            self.assertTrue(self.call("scan")["ok"])
+            plan = self.call("plan")
+            self.assertTrue(self.call("install", expected=plan["changes"], replace=True)["ok"])
+
     def test_large_file_scan_checks_content(self):
         data = b"RDAR" + bytes(16 * 1024 * 1024)
         with ZipFile(self.pack, "w") as archive:

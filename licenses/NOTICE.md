@@ -12,6 +12,10 @@ Night City Mod Manager is an independent community tool for Cyberpunk 2077. Cybe
 
 The included SDK snapshot comes from the supplied project. Its port documentation identifies upstream revision cc4ceeac66e562e54f732155fb50194464db3d56. NightCityCheck is a small example supplied under the manager's MIT license.
 
+## Update checks and diagnostic summaries
+
+Checking for app updates requests release metadata from the public GitHub repository. Version comparison happens locally. Exported diagnostic summaries include the app and OS versions, selected edition, compatibility status and counts. The app does not submit reports automatically. The optional path mask covers common local folders. Check screenshots and copied messages before sharing them.
+
 ## AI services and user data
 
 AI porting is optional. Each draft or generation task asks for confirmation and may send several requests, including review notes and generated code. Changing the provider or custom URL clears the key. Remote endpoints require HTTPS. When you request a draft or generate a project, the manager sends selected C++ sources, headers, packaged scripts or interface declarations, SDK context and any compiler diagnostics directly to the selected provider. LM Studio can run locally. Cloud and custom endpoints are subject to the operator’s billing and retention policies. Fetching a model list contacts the selected endpoint. Repository search sends the plugin name to GitHub.
