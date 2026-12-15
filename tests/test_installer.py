@@ -69,6 +69,73 @@ class InstallerTest(unittest.TestCase):
             self.assertEqual(self.first.read_bytes(), b"RDARold")
             self.assertFalse(self.second.exists())
 
+    def test_changed_destination_same_length_invalidates_preview(self):
+        plan = self.call("plan")["changes"]
+        self.first.write_bytes(b"RDARxyz")
+        for expected in [None, plan]:
+            self.assertFalse(self.call("install", expected=expected, replace=True)["ok"])
+        self.assertEqual(self.first.read_bytes(), b"RDARxyz")
+        self.assertFalse(self.second.exists())
+        self.assertEqual(self.call("history")["history"], [])
+
+    def test_changed_archive_same_length_invalidates_preview(self):
+        plan = self.call("plan")["changes"]
+        with ZipFile(self.pack, "w") as archive:
+            archive.writestr("archive/pc/mod/lights.archive", b"RDARnew")
+            archive.writestr("archive/pc/mod/metro.archive", b"RDARedit")
+        self.assertFalse(self.call("install", expected=plan, replace=True)["ok"])
+        self.assertFalse(self.second.exists())
+        self.assertEqual(self.first.read_bytes(), b"RDARold")
+        self.assertEqual(self.call("history")["history"], [])
+
+    def test_large_file_scan_checks_content(self):
+        data = b"RDAR" + bytes(16 * 1024 * 1024)
+        with ZipFile(self.pack, "w") as archive:
+            archive.writestr("archive/pc/mod/lights.archive", data)
+        self.first.write_bytes(data)
+        self.assertEqual(self.call("scan")["packages"][0]["state"], "installed")
+        with self.first.open("r+b") as dest:
+            dest.seek(-1, 2)
+            dest.write(b"x")
+        self.assertEqual(self.call("scan")["packages"][0]["state"], "updatable")
+
+    def test_rollback_resumes_after_interruption(self):
+        plan = self.call("plan")["changes"]
+        record = self.call("install", expected=plan, replace=True)["history"][0]
+        self.assertEqual(record["sources"], [self.pack.name])
+        backup_copy = mods.shutil.copy2
+
+        def interrupt_copy(src, dest, *args, **kwargs):
+            if Path(dest).name == "restore-tmp":
+                raise KeyboardInterrupt()
+            return backup_copy(src, dest, *args, **kwargs)
+
+        with patch.object(mods.shutil, "copy2", side_effect=interrupt_copy):
+            with self.assertRaises(KeyboardInterrupt):
+                mods.rollback(self.game, record["id"])
+        self.assertEqual(self.call("history")["history"][0]["status"], "rolling-back")
+        self.assertFalse(self.call("install", expected=self.call("plan")["changes"], replace=True)["ok"])
+        done = self.call("rollback", transaction=record["id"])["history"][0]
+        self.assertEqual(done["status"], "rolled-back")
+        self.assertEqual(done["date"], record["date"])
+        self.assertIsNotNone(done["rolledBackAt"])
+        self.assertEqual(done["sources"], [self.pack.name])
+        self.assertEqual(self.first.read_bytes(), b"RDARold")
+        self.assertFalse(self.second.exists())
+
+    def test_legacy_pending_journal_and_invalid_record(self):
+        record = self.call("install", expected=self.call("plan")["changes"], replace=True)["history"][0]
+        state = self.game / mods.STATE
+        path = state / record["id"] / "journal.json"
+        mods.write_json(path, {"status": "pending", "files": json.loads(path.read_text())["files"]})
+        other = state / ("f" * 32)
+        other.mkdir()
+        mods.write_json(other / "journal.json", {"status": "installed", "files": [None]})
+        old = self.call("history")["history"]
+        self.assertEqual(len(old), 1)
+        self.assertEqual(old[0]["sources"], [])
+        self.assertTrue(self.call("rollback", transaction=record["id"])["ok"])
+
     def test_native_read_only_and_package(self):
         binary = self.game / mods.MAC_EXE
         binary.parent.mkdir(parents=True)

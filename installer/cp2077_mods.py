@@ -23,6 +23,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import unicodedata
 from uuid import UUID, uuid4
 from zipfile import BadZipFile, ZipFile, ZipInfo
@@ -521,7 +522,7 @@ def managed_framework_files(root):
         for journal in state.glob("*/journal.json"):
             if not re.fullmatch("[0-9a-f]{32}", journal.parent.name):
                 continue
-            data = read_journal(game_path(state, journal.parent.name + "/journal.json"))
+            data = read_journal(game_path(state, journal.parent.name + "/journal.json"), metadata_only=True)
             if not data or data.get("status") != "installed":
                 continue
             rows = [row for row in data.get("files", []) if isinstance(row, dict)]
@@ -808,12 +809,16 @@ def plan(args, root):
     return destinations.values()
 
 
+def stream_digest(handle):
+    result = hashlib.sha256()
+    for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+        result.update(chunk)
+    return result.hexdigest()
+
+
 def digest(path):
     with path.open("rb") as handle:
-        result = hashlib.sha256()
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            result.update(chunk)
-        return result.hexdigest()
+        return stream_digest(handle)
 
 
 def zip_match(path, info):
@@ -827,8 +832,7 @@ def zip_match(path, info):
 
 
 def package_state(root, package, profile):
-    """Classify a package against the current game directory.
-    Compare files larger than 16 MiB by size to keep scans fast."""
+    """Check size and CRC for all members, including large archives."""
     if package.errors or not package.members:
         return "invalid"
     present = 0
@@ -839,10 +843,7 @@ def package_state(root, package, profile):
         target = game_path(root, rel)
         if not target.is_file():
             continue
-        if target.stat().st_size != info.file_size:
-            differs += 1
-            continue
-        if info.file_size <= 16 * 1024**2 and not zip_match(target, info):
+        if not zip_match(target, info):
             differs += 1
             continue
         present += 1
@@ -866,6 +867,26 @@ def changes(root, entries):
     return pending
 
 
+def preview_row(source, rel, old, new):
+    row = {"path": rel, "replace": old is not None, "newHash": new, "source": source.name}
+    if old is not None:
+        row["oldHash"] = old
+    return row
+
+
+def preview_changes(root, entries):
+    result = []
+    with ExitStack() as stack:
+        packs = {}
+        for source, info, rel, exists in changes(root, entries):
+            if source not in packs:
+                packs[source] = stack.enter_context(ZipFile(source))
+            old = digest(game_path(root, rel)) if exists else None
+            with packs[source].open(info) as member:
+                result.append(preview_row(source, rel, old, stream_digest(member)))
+    return result
+
+
 def write_json(path, data):
     temp = path.with_suffix(".tmp")
     with temp.open("w", encoding="utf-8") as handle:
@@ -884,7 +905,11 @@ def lock(root):
         yield state
 
 
-def restore(root, transaction, rows):
+UNFINISHED = ("pending", "rolling-back")
+
+
+def restore(root, transaction, data):
+    rows = data["files"]
     actions = []
     for row in rows:
         rel = row["path"]
@@ -902,30 +927,48 @@ def restore(root, transaction, rows):
             continue
         if current_hash != row["new"]:
             raise ModError(tr("文件在安装后已变化，已停止回退 {p0}").format(p0=rel))
-        actions.append((target, backup if old_hash else None))
-    for target, backup in reversed(actions):
+        actions.append((rel, backup if old_hash else None, current_hash, old_hash))
+    journal = game_path(transaction, "journal.json")
+    # A failed preflight must leave a completed installation untouched.
+    write_json(journal, {**data, "status": "rolling-back"})
+    for rel, backup, current_hash, old_hash in reversed(actions):
+        if backup is not None:
+            temp = game_path(transaction, "restore-tmp")
+            shutil.copy2(backup, temp)
+            if digest(temp) != old_hash:
+                raise ModError(tr("备份缺失或已改变 {p0}").format(p0=rel))
+        target = game_path(root, rel)
+        if not target.is_file() or digest(target) != current_hash:
+            raise ModError(tr("文件在安装后已变化，已停止回退 {p0}").format(p0=rel))
         if backup is None:
             target.unlink()
         else:
-            temp = game_path(transaction, "restore-tmp")
-            shutil.copy2(backup, temp)
             temp.replace(target)
+    write_json(journal, {**data, "status": "rolled-back", "rolledBackAt": time.time()})
 
 
-def read_journal(path):
+def read_journal(path, *, metadata_only=False):
     """Load one transaction journal; corrupted records are skipped instead of crashing."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (ValueError, OSError):
         return None
-    return data if isinstance(data, dict) else None
+    if not isinstance(data, dict) or data.get("status") not in (*UNFINISHED, "installed", "rolled-back"):
+        return None
+    rows = data.get("files")
+    if not isinstance(rows, list) or not all(
+            isinstance(row, dict) and isinstance(row.get("path"), str)
+            and (metadata_only or ("old" in row and (row["old"] is None or isinstance(row["old"], str))))
+            and isinstance(row.get("new"), str) for row in rows):
+        return None
+    return data
 
 
 def incomplete(state):
     pending = []
     for journal in state.glob("*/journal.json"):
         data = read_journal(journal)
-        if data is not None and data.get("status") == "pending":
+        if data is not None and data.get("status") in UNFINISHED:
             pending.append(journal.parent.name)
     return pending
 
@@ -937,8 +980,7 @@ def install(root, entries, replace, profile="crossover", expected=None, setup_ha
         if unfinished:
             raise ModError(tr("存在未完成的安装，请先回退 ") + ", ".join(unfinished))
         pending = changes(root, entries)
-        if expected is not None and expected != [{"path": name, "replace": exists}
-                                                 for _, _, name, exists in pending]:
+        if expected is not None and (not isinstance(expected, list) or len(expected) != len(pending)):
             raise ModError(tr("预览后文件状态发生变化，请重新预览再安装。"))
         if setup_hash is not None:
             if digest(game_path(root, MAC_EXE)) != setup_hash:
@@ -986,8 +1028,14 @@ def install(root, entries, replace, profile="crossover", expected=None, setup_ha
                         old_hash = digest(backup)
                         if setup_hash is not None and rel == MAC_EXE and old_hash != setup_hash:
                             raise ModError(tr("预览后文件状态发生变化，请重新预览再安装。"))
-                    rows.append({"path": rel, "old": old_hash, "new": digest(staged)})
-            write_json(journal, {"status": "pending", "files": rows})
+                    new_hash = digest(staged)
+                    if expected is not None and expected[len(rows)] != preview_row(source, rel, old_hash, new_hash):
+                        raise ModError(tr("预览后文件状态发生变化，请重新预览再安装。"))
+                    rows.append({"path": rel, "old": old_hash, "new": new_hash})
+            data = {"status": "pending", "files": rows, "createdAt": time.time(),
+                    "kind": "frameworks" if setup_hash is not None else "mods",
+                    "sources": [] if setup_hash is not None else list(dict.fromkeys(p[0].name for p in pending))}
+            write_json(journal, data)
             print(tr("回退编号 {p0}").format(p0=transaction.name), flush=True)
             for row in rows:
                 rel = row["path"]
@@ -999,13 +1047,12 @@ def install(root, entries, replace, profile="crossover", expected=None, setup_ha
             if profile == "native":
                 _, info = check_game(root, profile)
                 write_state(state, profile, info)
-            write_json(journal, {"status": "installed", "files": rows})
+            write_json(journal, {**data, "status": "installed"})
         except (Exception, KeyboardInterrupt):
             if not journal.exists():
                 shutil.rmtree(transaction)
             else:
-                restore(root, transaction, rows)
-                write_json(journal, {"status": "rolled-back", "files": rows})
+                restore(root, transaction, data)
             raise
         print(tr("已安装 {p0} 个文件").format(p0=len(rows)))
 
@@ -1016,10 +1063,14 @@ def rollback(root, transaction_id):
     with lock(root) as state:
         transaction = game_path(state, transaction_id)
         journal = game_path(transaction, "journal.json")
-        data = json.loads(journal.read_text(encoding="utf-8"))
+        data = read_journal(journal)
+        if data is None:
+            raise ModError(tr("回退记录损坏或不可读，请检查备份。"))
+        unfinished = incomplete(state)
+        if unfinished and transaction_id not in unfinished:
+            raise ModError(tr("存在未完成的安装，请先回退 ") + ", ".join(unfinished))
         if data["status"] != "rolled-back":
-            restore(root, transaction, data["files"])
-            write_json(journal, {"status": "rolled-back", "files": data["files"]})
+            restore(root, transaction, data)
         print(tr("已回退 {p0}").format(p0=transaction_id))
 
 

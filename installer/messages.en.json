@@ -144,7 +144,6 @@
   "已生成 Mac 版安装包 → {p0}": "Created Mac package → {p0}",
   "已生成 {count} 个文件{extra}": "Wrote {count} files{extra}",
   "已生成 {p0}": "Created {p0}",
-  "已生成完整移植并编译通过（{rounds} 轮）。": "Generated the full port and compiled it ({rounds} rounds).",
   "已登记完整 Mac 发行包，生成时会校验并复用。": "A full Mac release is registered. Building will verify and reuse it.",
   "已编译并通过加载器检查；游戏内功能待验证。": "Compiled and passed the loader check. Gameplay has not been verified.",
   "已获取 {count} 个模型": "Fetched {count} models",
@@ -315,7 +314,6 @@
   "请指定插件名：": "Specify a plugin name: ",
   "请核对仓库作者和对应版本。": "Check the publisher and matching source release.",
   "请检查游戏和前置（见更新状态页）": "Check the game and frameworks in Updates",
-  "请输入 OpenAI 兼容服务的完整地址（以 http:// 或 https:// 开头）。": "Enter the full OpenAI-compatible service URL (starting with http:// or https://).",
   "请输入有效的 DeepSeek API Key。": "Enter a valid DeepSeek API key.",
   "请输入模型名称。": "Enter a model ID.",
   "请选择单个插件源码目录（最多 80 个文件、96 KiB）。": "Choose one plugin source directory (up to 80 files, 96 KiB).",
@@ -347,5 +345,8 @@
   "使用已核实来源的离线前置清单": "Use the offline framework manifest from a verified source",
   "备份并替换现有前置": "Back up and replace existing frameworks",
   "找不到选定的离线清单。": "The selected offline manifest could not be found.",
-  "此 REDmod 包含无法移植的运行时文件。": "This REDmod contains runtime files that cannot be converted."
+  "此 REDmod 包含无法移植的运行时文件。": "This REDmod contains runtime files that cannot be converted.",
+  "回退记录损坏或不可读，请检查备份。": "The rollback record is damaged or unreadable. Check your backups.",
+  "草稿已通过编译和加载器检查（{rounds} 轮），尚未验证游戏内行为。": "The draft compiled and passed the loader check in {rounds} rounds. In-game behavior is unverified.",
+  "请使用 HTTPS，地址中不能包含账号、密码、查询参数或片段。仅本机可使用 HTTP。": "Use HTTPS without credentials, query parameters or fragments. HTTP is only allowed on loopback."
 }

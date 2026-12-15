@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.0.0-rc.2 (local candidate, build 28)
+
+- Check file size and CRC for every library item. Compare source and destination SHA-256 digests against the preview before committing changes.
+- Retain package names and original installation dates after rollback. Search History by package, file, date or transaction and filter by status.
+- Detect interrupted installations and rollbacks. Check the backups and current files again before recovery.
+- Ask before each AI project submission. Show the destination and data categories and clear keys when switching providers or endpoints.
+- Require HTTPS for remote model endpoints. Localhost, 127.0.0.1 and ::1 can still use HTTP.
+
 ## 3.0.0-rc.1
 
 - Aligned the in-app release label, bundle build 27 and distribution filenames. Local release packaging produces both an app archive and a source archive with SHA-256 checksums.

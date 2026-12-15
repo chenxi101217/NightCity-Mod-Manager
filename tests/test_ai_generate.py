@@ -517,6 +517,18 @@ class CustomEndpointTest(unittest.TestCase):
         with self.assertRaises(ai_port.mods.ModError):
             ai_port.resolve_endpoint({"provider": ai_port.CUSTOM_PROVIDER, "endpoint": "api.example.com"})
 
+    def test_remote_transport_and_credentials(self):
+        for url in ("http://example.org/v1", "https://user:secret@example.org/v1",
+                    "https://example.org/v1?token=a", "https://example.org/#fragment",
+                    "http://localhost@example.org", "https://host:99999", "https://[bad",
+                    "http://localhost.example.org", "https://example.org/{a,b}"):
+            with self.subTest(url=url), self.assertRaises(ai_port.mods.ModError):
+                ai_port.resolve_endpoint({"provider": ai_port.CUSTOM_PROVIDER, "endpoint": url})
+        for url in ("http://localhost:8080/v1", "http://127.0.0.1/v1", "http://[::1]:8080/v1"):
+            self.assertTrue(ai_port.resolve_endpoint({"provider": ai_port.CUSTOM_PROVIDER,
+                                                      "endpoint": url})[1])
+        self.assertTrue(ai_port.resolve_endpoint({"provider": "LM Studio"})[1])
+
     def test_custom_url_used(self):
         url, is_local = ai_port.resolve_endpoint({"provider": ai_port.CUSTOM_PROVIDER,
                                                   "endpoint": "https://api.example.com/v1/chat/completions"})

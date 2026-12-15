@@ -78,10 +78,20 @@ def history(root):
             data = installer.read_journal(journal)
             if data is None:
                 continue
+            def date(key, fallback=None):
+                stamp = data.get(key)
+                if isinstance(stamp, (int, float)) and 0 < stamp < 253402214400:
+                    return datetime.fromtimestamp(stamp).isoformat(timespec="seconds")
+                return fallback
+
+            names = data.get("sources", [])
             records.append({
                 "id": child.name,
+                "kind": "frameworks" if data.get("kind") == "frameworks" else "mods",
+                "sources": [Path(n).name for n in names if isinstance(n, str)] if isinstance(names, list) else [],
+                "rolledBackAt": date("rolledBackAt"),
                 "status": data["status"],
-                "date": datetime.fromtimestamp(journal.stat().st_mtime).isoformat(timespec="seconds"),
+                "date": date("createdAt", datetime.fromtimestamp(journal.stat().st_mtime).isoformat(timespec="seconds")),
                 "count": len(data["files"]),
                 "files": [{"path": row["path"], "replace": row["old"] is not None} for row in data["files"]],
             })
@@ -273,12 +283,14 @@ def execute(request, output):
     order = lines[0].removeprefix(tr("安装顺序 → ")).split(" → ") if lines else []
     warnings = [line.removeprefix(tr("注意：")) for line in lines[1:] if line.startswith(tr("注意："))]
     if command == "plan":
-        changes = installer.changes(root, entries)
-        return {"order": order, "changes": [{"path": name, "replace": exists}
-                                            for _, _, name, exists in changes],
+        changes = installer.preview_changes(root, entries)
+        return {"order": order, "changes": changes,
                 "warnings": warnings, "report": report,
                 "message": tr("预览完成") if changes else tr("选中的文件已齐全")}
-    installer.install(root, entries, request.get("replace", False), profile, request.get("expected", []))
+    expected = request.get("expected")
+    if not isinstance(expected, list):
+        raise installer.ModError(tr("预览后文件状态发生变化，请重新预览再安装。"))
+    installer.install(root, entries, request.get("replace", False), profile, expected)
     return {"warnings": warnings, "report": report, **with_history(root, profile),
             "message": output.getvalue().strip().splitlines()[-1]}
 

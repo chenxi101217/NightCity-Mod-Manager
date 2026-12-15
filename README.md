@@ -6,6 +6,8 @@
 
 **3.0.0-rc.1 · Public prerelease · macOS 26 or later.** Compatibility varies by mod and game build.
 
+**Local source build 3.0.0-rc.2** · The download above remains the public release. The local build checks large files by content and verifies each planned change again before writing. If something changed, preview again. After an interruption, open **History → Interrupted**, review the files and choose **Recover**. History also supports package, path and date searches. AI requests require confirmation for each task. Use HTTPS for remote model services.
+
 ![English app window showing two selected packages, install order and a file that will be backed up](docs/preview-en.png)
 
 ## Get started

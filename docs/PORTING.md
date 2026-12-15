@@ -31,7 +31,7 @@ The source folder's `mac-ports/` library uses the executable UUID and a SHA-256 
 
 ## Generating a port with AI
 
-In **Mac ports → AI source porting**, choose a Windows ZIP and a model service. With matching C++ sources, request a draft, review the changes and choose **Build and verify reviewed changes**. Without sources, **Generate the full port from scratch** uses the shipped REDscript declarations, the SDK header index and the NightCityCheck loader example. A ZIP containing only a DLL lacks the interface needed for this workflow.
+In **Mac ports → AI source porting**, choose a Windows ZIP and a model service. With matching C++ sources, request a draft, review the changes and choose **Build and verify reviewed changes**. Without sources, **Generate and check draft** uses the shipped REDscript declarations, the SDK header index and the NightCityCheck loader example. A ZIP containing only a DLL lacks the interface needed for this workflow.
 
 The generator writes a source project, uses Apple clang++ to build its C++ files and can return compiler diagnostics to the model for another attempt. Successful builds are signed and checked against the installed RED4ext loader. Interface declarations describe the calls a mod exposes. Reproducing what those calls do may require the author’s implementation and an in-game test. Review the source and the reported limitations before installing or sharing a build.
 
@@ -48,7 +48,9 @@ conversion afterwards — no AI service is required on their machine. To update 
 remove its folder and import the new ZIP.
 
 Besides LM Studio and DeepSeek, the AI panel accepts a **custom OpenAI-compatible provider**: any
-`/v1/chat/completions` endpoint (third-party gateway or self-hosted model) with an optional API key.
+`/v1/chat/completions` endpoint (third-party gateway or self-hosted model) with an optional API key. Use HTTPS for remote endpoints, including LAN servers.
+Loopback hosts can use HTTP. Omit credentials, query parameters and fragments from URLs.
+Check the destination before approving each task. A single task can involve several requests.
 
 ## Supported conversion layouts
 

@@ -8,6 +8,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+from urllib.parse import urlsplit
 from zipfile import ZipFile, ZIP_DEFLATED
 
 import cp2077_mods as mods
@@ -228,13 +229,22 @@ def resolve_endpoint(request):
     provider = request.get("provider")
     if provider == CUSTOM_PROVIDER:
         url = (request.get("endpoint") or "").strip()
-        if not re.match(r"^https?://", url):
-            raise mods.ModError(tr("请输入 OpenAI 兼容服务的完整地址（以 http:// 或 https:// 开头）。"))
-        host = url.split("://", 1)[1].split("/", 1)[0].split(":", 1)[0].lower()
-        return url, host in ("127.0.0.1", "localhost")
+        try:
+            parts = urlsplit(url)
+            host = parts.hostname
+            local = host in ("127.0.0.1", "localhost", "::1")
+            valid = (host and parts.port != 0 and parts.username is None
+                     and not re.search(r"[\s\\?#\x00-\x1f\x7f{}]", url)
+                     and "%" not in parts.netloc
+                     and (parts.scheme == "https" or (local and parts.scheme == "http")))
+        except ValueError:
+            valid = False
+        if not valid:
+            raise mods.ModError(tr("请使用 HTTPS，地址中不能包含账号、密码、查询参数或片段。仅本机可使用 HTTP。"))
+        return url, local
     if provider not in ENDPOINTS:
         raise mods.ModError(tr("未知的模型服务：{provider}").format(provider=provider))
-    return ENDPOINTS[provider], False
+    return ENDPOINTS[provider], provider == "LM Studio"
 
 
 def ask_model(request, payload, system=PROMPT):
@@ -265,7 +275,7 @@ def ask_model(request, payload, system=PROMPT):
             args += ["--header", "@" + str(auth)]
             body.update(response_format={"type": "json_object"}, thinking={"type": "disabled"})
         else:
-            key = (request.get("apiKey") or "").strip()
+            key = (request.get("apiKey") or "").strip() if provider == CUSTOM_PROVIDER else ""
             if key and key.isascii() and key.isprintable() and not any(c.isspace() for c in key):
                 auth = Path(tmp) / "header"
                 auth.write_text("Authorization: Bearer " + key)
@@ -859,7 +869,7 @@ def generate(request, root, source):
             if not complete:
                 raise mods.ModError(tr("源码已编译，但安装包仍有缺失组件。"))
             details = history + [tr("模型说明：{note}").format(note=note) for note in notes]
-            return {"message": tr("已生成完整移植并编译通过（{rounds} 轮）。").format(rounds=index + 1),
+            return {"message": tr("草稿已通过编译和加载器检查（{rounds} 轮），尚未验证游戏内行为。").format(rounds=index + 1),
                     "path": str(out), "portProject": str(base),
                     "details": details,
                     "blockers": notes}
