@@ -2,17 +2,17 @@
 
 **面向 Apple Silicon Mac 的 Cyberpunk 2077 Mod 管理器。** 安装前可预览文件改动，安装后可通过记录回退。支持转换部分 Mod 为原生 Steam Mac 安装包，也能管理 CrossOver 瓶内 Windows 版的 Mod。
 
-[**下载 Apple Silicon 版**](https://github.com/chenxi101217/NightCity-Mod-Manager/releases/download/v3.0.0-rc.1/NightCity-Mod-Manager-3.0.0-rc.1-arm64.zip) · [发布说明和校验文件](https://github.com/chenxi101217/NightCity-Mod-Manager/releases/tag/v3.0.0-rc.1) · [English](README.md) · [文件导览](#文件导览)
+[**下载 Apple Silicon 版**](https://github.com/chenxi101217/NightCity-Mod-Manager/releases/download/v3.0.0-rc.3/NightCity-Mod-Manager-3.0.0-rc.3-arm64.zip) · [发布说明和校验文件](https://github.com/chenxi101217/NightCity-Mod-Manager/releases/tag/v3.0.0-rc.3) · [English](README.md) · [文件导览](#文件导览)
 
-**3.0.0-rc.1 · 公开测试版 · macOS 26 或更高版本。** 兼容性因 Mod 和游戏版本而异。
+**3.0.0-rc.3 · 公开测试版 · macOS 26 或更高版本。** 兼容性因 Mod 和游戏版本而异。
 
-**本地源码版 3.0.0-rc.3** · 上方下载链接仍指向公开版本。本地版扫描时会检查大文件内容，写入前会再次核对预览中的文件。若文件已变化，请重新预览。操作中断后，请在「安装记录 → 未完成」中核对文件，选择「恢复备份」。也可以通过包名、文件路径或日期搜索记录。每次提交 AI 任务前都需确认，远程模型服务须使用 HTTPS。
+**RC.3 新功能** · 扫描时会检查大文件内容，写入前会再次核对预览中的文件。若文件已变化，请重新预览。操作中断后，请在「安装记录 → 未完成」中核对文件，选择「恢复备份」。也可以通过包名、文件路径或日期搜索记录。每次提交 AI 任务前都需确认，远程模型服务须使用 HTTPS。
 
 ![中文界面示例，显示两个选中的 Mod、安装顺序以及一项待备份覆盖的文件](docs/preview-zh.png)
 
 ## 第一次使用
 
-1. 解压 `NightCity-Mod-Manager-3.0.0-rc.1-arm64.zip`，将 **Night City Mod Manager.app** 移到「应用程序」。运行 `shasum -a 256 NightCity-Mod-Manager-3.0.0-rc.1-arm64.zip`，与 `SHA256SUMS` 中同名文件的摘要逐字核对。此候选版采用临时签名，尚未经过 Apple 公证。
+1. 解压 `NightCity-Mod-Manager-3.0.0-rc.3-arm64.zip`，将 **Night City Mod Manager.app** 移到「应用程序」。运行 `shasum -a 256 NightCity-Mod-Manager-3.0.0-rc.3-arm64.zip`，与 `SHA256SUMS` 中同名文件的摘要逐字核对。此候选版采用临时签名，尚未经过 Apple 公证。
 2. 在顶栏选择**简体中文**或 **English**，再选择游戏版本。自动检测没有找到唯一安装位置时，点击「选择游戏目录」。原生模式面向 Steam Mac 版。
 3. 将 ZIP 拖入列表，或选择来源文件夹后点「扫描来源」。普通包放 `mods/`，前置包放 `前置mods/` 或 `frameworks/`，也可以单独添加 ZIP。
 4. 勾选 Mod，点击「预览安装」。核对依赖、安装顺序、新增和覆盖文件。「只看覆盖」用于筛选清单，确认安装会应用整个计划。先退出游戏再安装。
@@ -39,9 +39,9 @@
 | 游戏检查 | 游戏版本、可执行文件 UUID、装载器兼容性和前置文件 | 游戏程序版本和前置文件 |
 | 安装包兼容检查 | 拦截 Windows 插件 | 拦截原生 dylib 和仅供 Mac 使用的资源包 |
 
-安装记录只列出由本管理器执行的操作；Mac 前置状态会单独显示，由其他工具或手动安装的前置会标注为「已安装但未在管理器中记录」，不会看起来像缺失。游戏检查、更新状态和安装预览只读。同一游戏目录下的安装记录与备份由各版管理器共享。本地版扫描时会核对所有文件的大小和 CRC 校验值。「文件有差异」表示部分文件缺失或与 ZIP 内容不同，无法据此判断哪个版本更新。全程可在本地完成，无需服务账号。
+安装记录只列出由本管理器执行的操作；Mac 前置状态会单独显示，由其他工具或手动安装的前置会标注为「已安装但未在管理器中记录」，不会看起来像缺失。游戏检查、更新状态和安装预览只读。同一游戏目录下的安装记录与备份由各版管理器共享。扫描时会核对所有文件的大小和 CRC 校验值。「文件有差异」表示部分文件缺失或与 ZIP 内容不同，无法据此判断哪个版本更新。全程可在本地完成，无需服务账号。
 
-## 本地版常用操作
+## 常用操作和设置
 
 - 在「管理」菜单批量勾选筛选结果或清空选择。按 ⌘O 添加 ZIP，按 ⌘R 重新扫描。右键点击一个包，可单独预览、查找安装记录或在 Finder 中显示。
 - 如果多个包写入相同路径，预览会列出冲突的文件和相关安装包。取消选择其中一个包后会重新预览。预览期间不会覆盖文件。

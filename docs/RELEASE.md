@@ -31,6 +31,6 @@ For the clean-install integration test, set `NIGHTCITY_CLEAN_EXECUTABLE` to a lo
 
 ## GitHub release
 
-This candidate is local. The public download links still refer to `v3.0.0-rc.1`. The manual **Build Mac release** workflow produces downloadable Actions artifacts with read-only repository access. See the [changelog](../CHANGELOG.md) for the version history.
+The public prerelease uses `v3.0.0-rc.3` and includes the internal RC.2 changes. The previous RC.1 release remains available. The manual **Build Mac release** workflow produces downloadable Actions artifacts with read-only repository access. See the [changelog](../CHANGELOG.md) for the version history.
 
 This project was developed with AI assistance.

@@ -2,17 +2,17 @@
 
 **A Cyberpunk 2077 mod manager for Apple Silicon Macs.** Preview file changes, install and roll back mods, and convert supported packages for the native Steam Mac edition. The CrossOver profile manages mods for the Windows edition.
 
-[**Download for Apple Silicon**](https://github.com/chenxi101217/NightCity-Mod-Manager/releases/download/v3.0.0-rc.1/NightCity-Mod-Manager-3.0.0-rc.1-arm64.zip) · [Release notes and checksums](https://github.com/chenxi101217/NightCity-Mod-Manager/releases/tag/v3.0.0-rc.1) · [简体中文](README.zh-CN.md) · [Repository files](#repository-files)
+[**Download for Apple Silicon**](https://github.com/chenxi101217/NightCity-Mod-Manager/releases/download/v3.0.0-rc.3/NightCity-Mod-Manager-3.0.0-rc.3-arm64.zip) · [Release notes and checksums](https://github.com/chenxi101217/NightCity-Mod-Manager/releases/tag/v3.0.0-rc.3) · [简体中文](README.zh-CN.md) · [Repository files](#repository-files)
 
-**3.0.0-rc.1 · Public prerelease · macOS 26 or later.** Compatibility varies by mod and game build.
+**3.0.0-rc.3 · Public prerelease · macOS 26 or later.** Compatibility varies by mod and game build.
 
-**Local source build 3.0.0-rc.3** · The download above remains the public release. The local build checks large files by content and verifies each planned change again before writing. If something changed, preview again. After an interruption, open **History → Interrupted**, review the files and choose **Recover**. History also supports package, path and date searches. AI requests require confirmation for each task. Use HTTPS for remote model services.
+**New in RC.3** · The manager checks large files by content and verifies each planned change again before writing. If something changed, preview again. After an interruption, open **History → Interrupted**, review the files and choose **Recover**. History also supports package, path and date searches. AI requests require confirmation for each task. Use HTTPS for remote model services.
 
 ![English app window showing two selected packages, install order and a file that will be backed up](docs/preview-en.png)
 
 ## Get started
 
-1. Extract `NightCity-Mod-Manager-3.0.0-rc.1-arm64.zip` and move **Night City Mod Manager.app** to Applications. Run `shasum -a 256 NightCity-Mod-Manager-3.0.0-rc.1-arm64.zip` and compare the digest with the matching entry in `SHA256SUMS`. This candidate is ad-hoc signed and has not been notarized by Apple.
+1. Extract `NightCity-Mod-Manager-3.0.0-rc.3-arm64.zip` and move **Night City Mod Manager.app** to Applications. Run `shasum -a 256 NightCity-Mod-Manager-3.0.0-rc.3-arm64.zip` and compare the digest with the matching entry in `SHA256SUMS`. This candidate is ad-hoc signed and has not been notarized by Apple.
 2. Choose **English** or **Simplified Chinese** in the header. Select your game edition. Use **Choose game folder** if auto-detect finds zero or multiple installations. The native profile targets the Steam Mac game.
 3. Drop mod ZIPs into the library, or choose a source folder and **Rescan**. Store mod ZIPs in `mods/` and dependencies in `frameworks/`. A single ZIP may also be added directly.
 4. Select packages and choose **Preview install**. Review missing dependencies, install order and the replacement list. **Replacements only** filters the view. Installing applies the entire plan. Quit the game before confirming.
@@ -39,9 +39,9 @@ If existing framework files differ, review the listed paths before choosing **Ad
 | Game checks | Bundle version, binary UUID, loader support and framework files | Executable version and framework files |
 | Package compatibility | Rejects Windows plugin binaries | Rejects native dylibs and Mac-only archives |
 
-History lists only installations this manager performed; the Mac framework setup is shown separately, and frameworks installed by another tool are marked as installed-but-untracked so they do not look missing. Game checks, status and previews are read-only. Installation state is shared by tools targeting the same game directory. The local build checks size and CRC even for large assets. **Files differ** means the installed files differ from the ZIP or some files are missing. The label does not imply that the ZIP is newer. The manager runs locally and requires no service account.
+History lists only installations this manager performed; the Mac framework setup is shown separately, and frameworks installed by another tool are marked as installed-but-untracked so they do not look missing. Game checks, status and previews are read-only. Installation state is shared by tools targeting the same game directory. The manager checks size and CRC even for large assets. **Files differ** means the installed files differ from the ZIP or some files are missing. The label does not imply that the ZIP is newer. The manager runs locally and requires no service account.
 
-## Local build controls
+## Library and settings
 
 - **Manage** selects matching mods or clears the selection. Use **⌘O** to add ZIPs and **⌘R** to rescan. Control-click a package to preview it alone, find its history or reveal it in Finder.
 - A conflicting preview lists all packages targeting the same path. Deselect a conflicting package to preview the remaining selection. No files are overwritten during preview.

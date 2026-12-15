@@ -1,6 +1,8 @@
 # Changelog
 
-## 3.0.0-rc.3 (local candidate, build 29)
+## 3.0.0-rc.3 (public prerelease, build 29)
+
+This update includes the changes from the internal RC.2 candidate. Users can upgrade directly from RC.1.
 
 - Show progress counts for package scans, file verification, staging, file writes and recovery. Keep the diagnostic stream separate from replies.
 - List conflicting file paths and their source packages together. Deselect a source to preview the remaining selection.
@@ -8,7 +10,7 @@
 - Add a settings panel with storage reporting, verified download cleanup, manual stable or prerelease update checks and optional Dock alerts.
 - Provide expanded error details, common-path masking and a local diagnostic summary that excludes file names, raw logs and credentials.
 
-## 3.0.0-rc.2 (local candidate, build 28)
+## 3.0.0-rc.2 (internal build 28, included in RC.3)
 
 - Check file size and CRC for every library item. Compare source and destination SHA-256 digests against the preview before committing changes.
 - Retain package names and original installation dates after rollback. Search History by package, file, date or transaction and filter by status.
