@@ -1,0 +1,217 @@
+{
+  "cases": {
+    "append": {
+      "events": [
+        "HOST",
+        "API 0",
+        "REG 0 001",
+        "LOADED",
+        "PRE_EXIT",
+        "DONE",
+        "UNLOADED"
+      ],
+      "input_sha256": "3fdc44d1d491a4f55a658047f8bbe8d1e0e90bbb3e6de4f6fd1767e87f613e48",
+      "outputs": {
+        "inputContexts.xml": "bc6728855e910cf85c6add2ef6f2c4c1ad0e533fa60e7b1dc1d61007f14cfb59",
+        "inputUserMappings.xml": "e5f53e16f845a881b41dc30f337b0d82f5db0d9a45720bbeb6d799c562fa3ab7"
+      }
+    },
+    "duplicate_false": {
+      "events": [
+        "HOST",
+        "API 0",
+        "REG 0 001",
+        "LOADED",
+        "PRE_EXIT",
+        "DONE",
+        "UNLOADED"
+      ],
+      "input_sha256": "e59c5d26d4babde2d46bd659b3bc9180e683702a21d00a6763523d78806be5ac",
+      "outputs": {
+        "inputContexts.xml": "09e7c989c9ed9417919abece01a78366ca313dc9a59483da3e0b64b835b49aa3",
+        "inputUserMappings.xml": "8e5aea39db4093673a34be08c350dfff357b6bdb87eae63bb3b60501eee6da9d"
+      }
+    },
+    "dynamic_after_folder": {
+      "events": [
+        "HOST",
+        "API 0",
+        "REG 0 001",
+        "LOADED",
+        "PRE_EXIT",
+        "DONE",
+        "UNLOADED"
+      ],
+      "input_sha256": "3a7affdc270b72c65194e71c2a056acfdf1bd0fd45d578dd47dbd414a3ccb03e",
+      "outputs": {
+        "inputContexts.xml": "bc6728855e910cf85c6add2ef6f2c4c1ad0e533fa60e7b1dc1d61007f14cfb59",
+        "inputUserMappings.xml": "c1980a786e9499214057ac5850262308fcdd60712d204339ad8fe0f428d77054"
+      }
+    },
+    "ignore_other_files": {
+      "events": [
+        "HOST",
+        "API 0",
+        "REG 0 001",
+        "LOADED",
+        "PRE_EXIT",
+        "DONE",
+        "UNLOADED"
+      ],
+      "input_sha256": "fec5f68915e885b4e5c9844bc3d0e6ded2043838f162e60f75cab9e10275db53",
+      "outputs": {
+        "inputContexts.xml": "bc6728855e910cf85c6add2ef6f2c4c1ad0e533fa60e7b1dc1d61007f14cfb59",
+        "inputUserMappings.xml": "8e5aea39db4093673a34be08c350dfff357b6bdb87eae63bb3b60501eee6da9d"
+      }
+    },
+    "invalid_original_fallback": {
+      "events": [
+        "HOST",
+        "API 0",
+        "REG 0 001",
+        "LOADED",
+        "PRE_EXIT",
+        "DONE",
+        "UNLOADED"
+      ],
+      "input_sha256": "29217e08e7f5899778c4f88312794194a0c27a2007b3f5e68c3a06fedcd4690f",
+      "outputs": {
+        "inputContexts.xml": "bc6728855e910cf85c6add2ef6f2c4c1ad0e533fa60e7b1dc1d61007f14cfb59",
+        "inputUserMappings.xml": "67098a33784801bf03414c9f0c36d861f533600366dd98d422fa1525827cc9e4"
+      }
+    },
+    "load_time_snapshot": {
+      "events": [
+        "HOST",
+        "API 0",
+        "REG 0 001",
+        "LOADED",
+        "PRE_EXIT",
+        "DONE",
+        "UNLOADED"
+      ],
+      "input_sha256": "f89f7c0ac180217cb81c8495f3f27c21904d3d0486cc90056f7e49207e0570e6",
+      "outputs": {
+        "inputContexts.xml": "bc6728855e910cf85c6add2ef6f2c4c1ad0e533fa60e7b1dc1d61007f14cfb59",
+        "inputUserMappings.xml": "8e5aea39db4093673a34be08c350dfff357b6bdb87eae63bb3b60501eee6da9d"
+      }
+    },
+    "multiple_appends": {
+      "events": [
+        "HOST",
+        "API 0",
+        "REG 0 001",
+        "LOADED",
+        "PRE_EXIT",
+        "DONE",
+        "UNLOADED"
+      ],
+      "input_sha256": "5dfe704c52e02eb7869d789966a1548c2791c4e35d7b1e8e38d6fad388ac9d44",
+      "outputs": {
+        "inputContexts.xml": "bc6728855e910cf85c6add2ef6f2c4c1ad0e533fa60e7b1dc1d61007f14cfb59",
+        "inputUserMappings.xml": "a87147d248047254eb73a3eda5668f39d318d609d417c1fb48e5f5212ea11a8b"
+      }
+    },
+    "nested_new_records": {
+      "events": [
+        "HOST",
+        "API 0",
+        "REG 0 001",
+        "LOADED",
+        "PRE_EXIT",
+        "DONE",
+        "UNLOADED"
+      ],
+      "input_sha256": "e80f678d73c1dac254d5531e2d2af5e5ffdf312ef1fcbb2b7d6bb0ac3e86ce27",
+      "outputs": {
+        "inputContexts.xml": "bc6728855e910cf85c6add2ef6f2c4c1ad0e533fa60e7b1dc1d61007f14cfb59",
+        "inputUserMappings.xml": "e6ebe0c9ea06442e3099aeecb6b8195d9719b5e30dbfdcc81cdcb33835215244"
+      }
+    },
+    "nested_replace": {
+      "events": [
+        "HOST",
+        "API 0",
+        "REG 0 001",
+        "LOADED",
+        "PRE_EXIT",
+        "DONE",
+        "UNLOADED"
+      ],
+      "input_sha256": "3633d8f3b958524452385ad5bfd3511ddaffeee6f3a909b15e151372ed9460a6",
+      "outputs": {
+        "inputContexts.xml": "27811e2af55a3f5e0e9c9dd7240986e47815e6acd20d88e340b54d7c51eb61a4",
+        "inputUserMappings.xml": "4b2f8e16900d3bc0ac1895e061200a79a75c3ab093ec068f15833bf29a62c8db"
+      }
+    },
+    "relative_registration": {
+      "events": [
+        "HOST",
+        "API 0",
+        "REG 0 001",
+        "LOADED",
+        "PRE_EXIT",
+        "DONE",
+        "UNLOADED"
+      ],
+      "input_sha256": "c2324d597e590e26e43d0d88fe06e3b51cf637adf1ba061e070d6f0160e5f51f",
+      "outputs": {
+        "inputContexts.xml": "bc6728855e910cf85c6add2ef6f2c4c1ad0e533fa60e7b1dc1d61007f14cfb59",
+        "inputUserMappings.xml": "4b2f8e16900d3bc0ac1895e061200a79a75c3ab093ec068f15833bf29a62c8db"
+      }
+    },
+    "routing": {
+      "events": [
+        "HOST",
+        "API 0",
+        "REG 0 001",
+        "LOADED",
+        "PRE_EXIT",
+        "DONE",
+        "UNLOADED"
+      ],
+      "input_sha256": "830fa21d8c2fcd614a11a44d6a18cd5f15e42ca53f7f519fdd776014b5859130",
+      "outputs": {
+        "inputContexts.xml": "b05b2aabe553b51b44d6e9c9d22bd2181e2cd1954a7af48ccc311efde1c35c30",
+        "inputUserMappings.xml": "c18d8596e3564cea20cf2e3cf6402d0b28033d2b4f1713771633675dbe9cc9c6"
+      }
+    },
+    "same_name_other_element": {
+      "events": [
+        "HOST",
+        "API 0",
+        "REG 0 001",
+        "LOADED",
+        "PRE_EXIT",
+        "DONE",
+        "UNLOADED"
+      ],
+      "input_sha256": "2bd6cf41fbb12b555b1d009f920cb319ac9ac33f02b07a281b8311f0a2297408",
+      "outputs": {
+        "inputContexts.xml": "bc6728855e910cf85c6add2ef6f2c4c1ad0e533fa60e7b1dc1d61007f14cfb59",
+        "inputUserMappings.xml": "383bd7be2aa8890409959da2dfd4b1476509b83afc98f230e4883da00da84289"
+      }
+    },
+    "unchanged": {
+      "events": [
+        "HOST",
+        "API 0",
+        "REG 0 001",
+        "LOADED",
+        "PRE_EXIT",
+        "DONE",
+        "UNLOADED"
+      ],
+      "input_sha256": "73f5f54bc9d5583fe7ca5c887e14550124c91217ad7c8a72facc8ecdfab474eb",
+      "outputs": {
+        "inputContexts.xml": "bc6728855e910cf85c6add2ef6f2c4c1ad0e533fa60e7b1dc1d61007f14cfb59",
+        "inputUserMappings.xml": "8e5aea39db4093673a34be08c350dfff357b6bdb87eae63bb3b60501eee6da9d"
+      }
+    }
+  },
+  "dll_sha256": "33a57a4bacfe8a677de98b8fe338e0d9ddb184b851b6bd48587641d3423c9394",
+  "environment": "CrossOver 26.3.0, Win64 SDK test host, no game",
+  "host_sha256": "6c8958a0e6b4d5f9c89ace653c488f8663d25c4d0a27fd59e846d65d4f6f2f5d",
+  "host_source_sha256": "2bbe835df66807826822ee7aee1d4774863865483bff9e1ea5f6e5dd75d0ad0f",
+  "schema": 1
+}

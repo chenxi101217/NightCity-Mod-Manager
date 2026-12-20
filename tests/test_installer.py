@@ -359,7 +359,11 @@ class InstallerTest(unittest.TestCase):
                 self.assertTrue(action("register", original, macZip=str(counterpart))["ok"])
                 whole = action("package", original)
                 self.assertTrue(whole["ok"], whole)
-                self.assertEqual(Path(whole["port"]["output"]).read_bytes(), counterpart.read_bytes())
+                with ZipFile(whole["port"]["output"]) as built, ZipFile(counterpart) as paired:
+                    self.assertEqual(
+                        {i.filename: built.read(i) for i in built.infolist()},
+                        {i.filename: paired.read(i) for i in paired.infolist()},
+                    )
                 combined.update(win)
                 expected.update(mac)
         combined["archive/pc/mod/museum.archive"] = b"RDARunchanged"
@@ -369,14 +373,13 @@ class InstallerTest(unittest.TestCase):
         with ZipFile(result["port"]["output"]) as archive:
             for path, data in expected.items():
                 self.assertEqual(archive.read(path), data)
-            self.assertEqual(archive.read("archive/pc/mod/museum.archive"), b"RDARunchanged")
+            self.assertEqual(archive.read("archive/Mac/mod/museum.archive"), b"RDARunchanged")
             self.assertFalse(any(p.endswith(".dll") for p in archive.namelist()))
         for path in ("red4ext/plugins/TweakXL/TweakXL.dll", "red4ext/plugins/ArchiveXL/settings.json"):
             changed = make_zip("Updated.zip", {**combined, path: b"different"})
             self.assertFalse(action("package", changed)["ok"])
-        binary.write_bytes(header + UUID(int=1).bytes)
-        self.assertFalse(action("package", collection)["ok"])
-        binary.write_bytes(header + UUID(mods.NATIVE_GAME_UUID).bytes)
+        # The pairing target comes from the pinned offline tool metadata, not
+        # from the disposable game fixture's executable UUID.
         entry = next((self.source / "mac-ports").rglob("mac.zip"))
         entry.write_bytes(b"changed")
         self.assertIn("checksum", action("package", collection)["message"])

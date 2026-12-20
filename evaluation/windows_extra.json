@@ -1,0 +1,130 @@
+{
+  "cases": {
+    "completed_exit_consumed": {
+      "input_sha256": "581c6959fc484e74e2c65318a3c96f628d94676092de96d150daa8fe9d8ea9e6",
+      "runs": [
+        {
+          "events": [
+            "HOST",
+            "API 0",
+            "REG 0 001",
+            "LOADED",
+            "PRE_EXIT",
+            "DONE",
+            "COMPLETION_CONSUMED",
+            "UNLOADED"
+          ],
+          "outputs": {
+            "inputContexts.xml": "bc6728855e910cf85c6add2ef6f2c4c1ad0e533fa60e7b1dc1d61007f14cfb59",
+            "inputUserMappings.xml": "4b2f8e16900d3bc0ac1895e061200a79a75c3ab093ec068f15833bf29a62c8db"
+          }
+        }
+      ]
+    },
+    "existing_cache": {
+      "input_sha256": "df09aef95fd60717a81e2212d733c96bead455dd1fab43e2429380e083a67e5e",
+      "runs": [
+        {
+          "events": [
+            "HOST",
+            "API 0",
+            "REG 0 001",
+            "LOADED",
+            "OLD_PRESENT",
+            "PRE_EXIT",
+            "DONE",
+            "UNLOADED"
+          ],
+          "outputs": {
+            "inputContexts.xml": "bc6728855e910cf85c6add2ef6f2c4c1ad0e533fa60e7b1dc1d61007f14cfb59",
+            "inputUserMappings.xml": "4b2f8e16900d3bc0ac1895e061200a79a75c3ab093ec068f15833bf29a62c8db"
+          }
+        },
+        {
+          "events": [
+            "HOST",
+            "API 0",
+            "REG 0 001",
+            "LOADED",
+            "OLD_PRESENT",
+            "PRE_EXIT",
+            "DONE",
+            "UNLOADED"
+          ],
+          "outputs": {
+            "inputContexts.xml": "27811e2af55a3f5e0e9c9dd7240986e47815e6acd20d88e340b54d7c51eb61a4",
+            "inputUserMappings.xml": "8e5aea39db4093673a34be08c350dfff357b6bdb87eae63bb3b60501eee6da9d"
+          }
+        }
+      ]
+    },
+    "missing_cache_directory": {
+      "input_sha256": "50c3c3a721b66250d3880a9c144ee14e52b6b2d9919a65bbda31b5316a40f9ec",
+      "runs": [
+        {
+          "events": [
+            "HOST",
+            "API 0",
+            "REG 0 001",
+            "LOADED",
+            "NO_DIRECTORY",
+            "PRE_EXIT",
+            "DONE",
+            "UNLOADED"
+          ],
+          "outputs": {}
+        }
+      ]
+    },
+    "peer_registration": {
+      "input_sha256": "0f70bffa8cc90cfcbdaba4fe0999e3613c9daf797eeece695687b4441b6d375f",
+      "runs": [
+        {
+          "events": [
+            "HOST",
+            "API 0",
+            "REG 0 001",
+            "LOADED",
+            "PEER_RELATIVE",
+            "PRE_EXIT",
+            "DONE",
+            "UNLOADED"
+          ],
+          "outputs": {
+            "inputContexts.xml": "bc6728855e910cf85c6add2ef6f2c4c1ad0e533fa60e7b1dc1d61007f14cfb59",
+            "inputUserMappings.xml": "4b2f8e16900d3bc0ac1895e061200a79a75c3ab093ec068f15833bf29a62c8db"
+          }
+        }
+      ]
+    },
+    "peer_traversal": {
+      "input_sha256": "1918ee941137c6e4366a4c7446d4bc53dd294030a82b1dfed9076668362b487b",
+      "runs": [
+        {
+          "events": [
+            "HOST",
+            "API 0",
+            "REG 0 001",
+            "LOADED",
+            "PEER_PARENT",
+            "PRE_EXIT",
+            "DONE",
+            "UNLOADED"
+          ],
+          "outputs": {
+            "inputContexts.xml": "bc6728855e910cf85c6add2ef6f2c4c1ad0e533fa60e7b1dc1d61007f14cfb59",
+            "inputUserMappings.xml": "4b2f8e16900d3bc0ac1895e061200a79a75c3ab093ec068f15833bf29a62c8db"
+          }
+        }
+      ]
+    }
+  },
+  "dll_sha256": "33a57a4bacfe8a677de98b8fe338e0d9ddb184b851b6bd48587641d3423c9394",
+  "host_sha256": "f3998eb23e9d6f89724b0a9e3518b36f08ccf85a46d3e9eaedcf4d15be5e7f68",
+  "peer_sha256": "14ac1bfe5651ca12c7990c389639b40b0b6947d4f71d7a1561f0bc039d2f2ea5",
+  "sources": {
+    "additional.c": "bd7b86c16aac84d6db81523f07a39f148ae06e4e8eb86f0579b884f2aa60ea98",
+    "fixture.c": "2bbe835df66807826822ee7aee1d4774863865483bff9e1ea5f6e5dd75d0ad0f",
+    "peer.c": "9283769eda38f5d964f9956485bb603ae808aa6f3a273fdf3115faaf9ef46ba8"
+  }
+}

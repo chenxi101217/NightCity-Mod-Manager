@@ -5,13 +5,13 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>Night City Mod Manager</string>
+	<string>Night City Mod Manager Preview</string>
 	<key>CFBundleExecutable</key>
 	<string>NightCity</string>
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
-	<string>io.github.cp2077-mac-mod-manager.nightcity</string>
+	<string>io.github.cp2077-mac-mod-manager.nightcity.aipreview.rc6</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleLocalizations</key>
@@ -20,15 +20,15 @@
 		<string>zh-Hans</string>
 	</array>
 	<key>CFBundleName</key>
-	<string>Night City Mod Manager</string>
+	<string>Night City Mod Manager Preview</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
 	<string>3.0.0</string>
 	<key>CFBundleVersion</key>
-	<string>29</string>
+	<string>54</string>
 	<key>NightCityReleaseVersion</key>
-	<string>3.0.0-rc.3</string>
+	<string>3.0.0-rc.6</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.utilities</string>
 	<key>LSMinimumSystemVersion</key>

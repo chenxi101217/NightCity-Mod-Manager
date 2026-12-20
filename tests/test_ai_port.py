@@ -1,4 +1,5 @@
 """AI drafts are bound to their inputs and cannot edit outside the source snapshot."""
+import json
 import os
 os.environ.setdefault("NIGHTCITY_LANG", "zh")  # deterministic messages, independent of import order
 from pathlib import Path
@@ -79,3 +80,121 @@ class DraftTest(unittest.TestCase):
             response = ai_port.ask_model(dict(provider="DeepSeek", aiModel="fixture", apiKey="fixture-key"), {})
         self.assertEqual(response, {})
         self.assertFalse(auth_paths[0].exists())
+
+
+class PortShareTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.out = self.root / "out"
+        self.out.mkdir()
+        self.user_ports = self.root / "user-ports"
+
+    def make_project(self, manifest, files):
+        project = Path(tempfile.mkdtemp(dir=self.root))
+        (project / "source").mkdir(parents=True)
+        (project / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        for rel, text in files.items():
+            target = project / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text, encoding="utf-8")
+        return project
+
+    def export(self, project):
+        return ai_port.export_port({"project": str(project), "output": str(self.out)})["path"]
+
+    def import_zip(self, zip_path, replace=None):
+        request = {"zip": zip_path}
+        if replace is not None:
+            request["replace"] = replace
+        with patch.object(ai_port.mods, "user_ports_dir", return_value=self.user_ports):
+            return ai_port.import_port(request)
+
+    def test_export_includes_cmake_and_docs(self):
+        project = self.make_project({"plugin": "Demo", "id": "demo"}, {
+            "source/CMakeLists.txt": "cmake_minimum_required(VERSION 3.21)\n",
+            "source/Main.cpp": "int main() { return 0; }\n",
+            "source/README.md": "read me\n",
+            "reference/demo.reds": "module Demo\n",
+        })
+        exported = self.export(project)
+        with ZipFile(exported) as z:
+            names = set(z.namelist())
+        self.assertIn("manifest.json", names)
+        self.assertIn("source/CMakeLists.txt", names)
+        self.assertIn("source/Main.cpp", names)
+        self.assertIn("source/README.md", names)
+        self.assertIn("reference/demo.reds", names)
+
+    def test_v2_manifest_roundtrip(self):
+        manifest = {
+            "schema": 2, "id": "demo-plugin", "plugin": "DemoPlugin",
+            "mod": "Demo Plugin", "mod_version": "1.0.0", "game_version": "2.5.0",
+            "dylib": "DemoPlugin.dylib",
+            "dll_sha256": ["ab" * 32],
+            "match": {"dll_sha256": ["ab" * 32],
+                      "interface": {"algorithm": "nightcity-native-surface/v2",
+                                    "sha256": "cd" * 32, "count": 19}},
+            "dependencies": ["red4ext"],
+            "license": "MIT", "notice": "notice text",
+        }
+        project = self.make_project(manifest, {
+            "source/CMakeLists.txt": "cmake_minimum_required(VERSION 3.21)\n",
+            "source/Main.cpp": "int main() { return 0; }\n",
+            "reference/DemoPluginLib.reds": "module DemoPluginLib\n",
+        })
+        imported = self.import_zip(self.export(project))
+        installed = json.loads((Path(imported["path"]) / "manifest.json").read_text())
+        self.assertEqual(installed["schema"], 2)
+        self.assertEqual(installed["id"], "demo-plugin")
+        self.assertEqual(installed["plugin"], "DemoPlugin")
+        self.assertEqual(installed["dll_sha256"], ["ab" * 32])
+        self.assertEqual(installed["match"]["interface"]["count"], 19)
+        self.assertEqual(installed["dependencies"], ["red4ext"])
+        self.assertEqual(installed["license"], "MIT")
+        self.assertEqual(installed["notice"], "notice text")
+        self.assertEqual(Path(imported["path"]).name, "demo-plugin")
+        self.assertTrue((Path(imported["path"]) / "source" / "CMakeLists.txt").is_file())
+
+    def test_legacy_flat_layout_importable(self):
+        archive = self.root / "flat.zip"
+        with ZipFile(archive, "w") as z:
+            z.writestr("manifest.json", json.dumps({"plugin": "Flat"}))
+            z.writestr("CMakeLists.txt", "cmake_minimum_required(VERSION 3.21)\n")
+            z.writestr("Main.cpp", "int main() { return 0; }\n")
+        result = self.import_zip(str(archive))
+        self.assertTrue((Path(result["path"]) / "source" / "Main.cpp").is_file())
+        self.assertTrue((Path(result["path"]) / "source" / "CMakeLists.txt").is_file())
+
+    def test_replace_requires_explicit_flag(self):
+        project = self.make_project({"plugin": "Demo", "id": "demo"}, {
+            "source/Main.cpp": "int v1; \n"})
+        exported = self.export(project)
+        self.import_zip(exported)
+        with self.assertRaises(ai_port.mods.ModError) as caught:
+            self.import_zip(exported)
+        self.assertIn("已存在", str(caught.exception))
+        (project / "source" / "Main.cpp").write_text("int v2; \n")
+        replaced = self.import_zip(self.export(project), replace=True)
+        self.assertEqual((Path(replaced["path"]) / "source" / "Main.cpp").read_text(), "int v2; \n")
+        leftovers = [p.name for p in self.user_ports.iterdir()
+                     if p.name.startswith((".staging-", ".backup-"))]
+        self.assertEqual(leftovers, [])
+
+    def test_unsafe_id_rejected(self):
+        for bad_id in ("../evil", "a/b", "a b", ".hidden", "-leading", ".."):
+            project = self.make_project({"plugin": "Demo", "id": bad_id}, {
+                "source/Main.cpp": "int main() { return 0; }\n"})
+            with self.subTest(id=bad_id):
+                with self.assertRaises(ai_port.mods.ModError):
+                    self.import_zip(self.export(project))
+
+    def test_traversal_member_rejected(self):
+        archive = self.root / "evil.zip"
+        with ZipFile(archive, "w") as z:
+            z.writestr("manifest.json", json.dumps({"plugin": "Demo", "id": "demo"}))
+            z.writestr("../evil.cpp", "int main;")
+            z.writestr("source/Main.cpp", "int main;")
+        with self.assertRaises(ai_port.mods.ModError):
+            self.import_zip(str(archive))

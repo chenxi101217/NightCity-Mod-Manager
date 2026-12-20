@@ -1,0 +1,53 @@
+{
+  "schema": 1,
+  "plugins": [
+    {
+      "family": "jackhumbert/cyberpunk2077-input-loader",
+      "tag": "v0.2.3",
+      "license": "MIT",
+      "release": "https://github.com/jackhumbert/cyberpunk2077-input-loader/releases/tag/v0.2.3",
+      "asset": "input_loader_v0.2.3.zip",
+      "archive_sha256": "6011515264bfb582591bf2ce66e956ac9c7993dfb5046590ba3ee7625af603ee",
+      "dll": "red4ext/plugins/input_loader/input_loader.dll",
+      "dll_sha256": "33a57a4bacfe8a677de98b8fe338e0d9ddb184b851b6bd48587641d3423c9394",
+      "oracle_reference": "https://github.com/jackhumbert/cyberpunk2077-input-loader/blob/v0.2.3/src/Main.cpp",
+      "reference_sha256": "20a447467fe52ed5a51ec5f4cf16f2023cdea0e123b2c5543a29171b069c4d36",
+      "split": "test-only",
+      "oracle": "xml-input-v1"
+    },
+    {
+      "family": "rayshader/cp2077-red-data",
+      "tag": "v0.11.1",
+      "license": "MIT",
+      "release": "https://github.com/rayshader/cp2077-red-data/releases/tag/v0.11.1",
+      "asset": "RedData-0.11.1.zip",
+      "archive_sha256": "dbe52f9a6d5d01fe55f6277935d870382f5de07f184e46556f3bbf14863851cb",
+      "dll": "red4ext/plugins/RedData/RedData.dll",
+      "dll_sha256": "4887d4ac6536d173368c9f903ca21937b1718f4dcb1b19a308110c61954dc86a",
+      "oracle_reference": "https://github.com/rayshader/cp2077-red-data/blob/v0.11.1/src/main.cpp",
+      "reference_git_blob": "2282c9363ea12bb834d1f06f4d251a9efa4bb6f1",
+      "license_git_blob": "614fff09c7ddd019d3e66b059ebfc473a2f648fb",
+      "split": "test-only",
+      "oracle": "observations-only",
+      "fixture": "red-data.dll"
+    },
+    {
+      "family": "rmkmodding/lunar-phases",
+      "tag": "v1.0.5",
+      "license": "MIT",
+      "release": "https://github.com/rmkmodding/lunar-phases/releases/tag/v1.0.5",
+      "asset": "LunarPhases-v1.0.5.zip",
+      "archive_sha256": "f74b9ef624278362e486ca6df1b824f15dd91c4f1fde4d6c31636eb2faf145f5",
+      "dll": "red4ext/plugins/LunarPhases/LunarPhases.dll",
+      "dll_sha256": "f08170636c00176560b356fe6a5e8ea2607be6d0004f6b991485dcc12bec93b5",
+      "oracle_reference": "https://github.com/rmkmodding/lunar-phases/blob/v1.0.5/src/Main.cpp",
+      "reference_git_blob": "b17a6dde31d52cfc38edc02b6e516316965b0f49",
+      "license_git_blob": "03f64edfeb04c9847bf4e58004154b0d5dc56078",
+      "split": "test-only",
+      "oracle": "lifecycle-partial-v1",
+      "fixture": "lunar-phases.dll",
+      "constant_reference": "https://github.com/rmkmodding/lunar-phases/blob/v1.0.5/src/LunarPhases.hpp",
+      "constant_git_blob": "cb184677c4c4716c638b666fbc37634cbb018f73"
+    }
+  ]
+}

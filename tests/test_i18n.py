@@ -12,7 +12,7 @@ PLACEHOLDER = re.compile(r"\{[^}]+\}")
 
 def python_templates():
     templates = {}
-    for file in ("installer/cp2077_mods.py", "installer/ai_port.py", "app/bridge.py"):
+    for file in ("installer/cp2077_mods.py", "installer/mod_export.py", "installer/ai_port.py", "installer/local_port.py", "installer/dll_recovery.py", "installer/dll_trial.py", "installer/runtime_cache.py", "app/bridge.py"):
         tree = ast.parse((ROOT / file).read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)

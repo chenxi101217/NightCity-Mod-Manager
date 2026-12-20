@@ -8,11 +8,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: brew install python@3.14 xz zstd cmake
-      - run: bash scripts/package_release.sh
-      - run: TEST_APP="$PWD/dist/Night City Mod Manager.app" python3 -B -m unittest discover -s tests -v
+      - run: /opt/homebrew/bin/python3.14 -m venv .local-ai/venv
+      - run: |
+          .local-ai/venv/bin/python -m pip install --only-binary=:all: -r training/runtime-requirements.txt
+      - name: Prepare pinned RED4ext build tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools_dir="$RUNNER_TEMP/qa-offline"
+          mkdir -p "$tools_dir"
+          cd "$tools_dir"
+          archive="RED4ext-macOS-arm64-0.3.0.zip"
+          curl --fail --location --retry 3 --output "$archive" \
+            "https://github.com/codeman101/RED4ext-macos/releases/download/v0.3.0/$archive"
+          echo "135482a1c680de13bdb0b7b2d93b902faab1c6d98b5c61624826eea35f33dd1c  $archive" | shasum -a 256 -c -
+      - run: NIGHTCITY_FRAMEWORK_ZIPS="$RUNNER_TEMP/qa-offline" NIGHTCITY_INCLUDE_WEIGHTS=0 bash scripts/package_release.sh
+      - run: TEST_APP="$PWD/dist/Night City Mod Manager Preview.app" python3 -B -m unittest discover -s tests -v
       - uses: actions/upload-artifact@v4
         with:
           name: night-city-mac-arm64
           path: |
-            dist/*.zip
+            dist/NightCity-Mod-Manager-*-arm64.zip
+            dist/NightCity-Mod-Manager-*-source.zip
             dist/SHA256SUMS

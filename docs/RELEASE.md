@@ -1,36 +1,54 @@
-# Night City Mod Manager 3.0.0-rc.3
+# Release checklist
 
-Release candidate for Apple Silicon on macOS 26 or later. The native profile targets the Steam Mac edition. The CrossOver profile uses an existing Windows installation in a bottle. The project is licensed under [MIT](../LICENSE).
+**Night City Mod Manager · 3.0.0-rc.6 · Build 54 · Public prerelease**
 
-This prerelease may be unstable, and compatibility varies by mod and game build.
+## Before publishing
 
-## Distribution files
+1. Use a clean branch based on public history. Keep local mod projects, private fixtures, raw provider requests and personal paths out of the tree and its history.
+2. Check the [third-party notices](../licenses/NOTICE.md). Only the SDK and NightCityCheck example are included in the public port kit. The packaging script checks tracked port paths and the bundle verifier checks the actual contents.
+3. Keep the bundle version, DLL export identifier, [changelog](../CHANGELOG.md), screenshots and both READMEs aligned. Use a new build number when the app contents change.
+4. Build both archives from the same reviewed commit. Verify the exact app intended for distribution, including its signature, runtime dependencies and isolated regression results.
 
-| File | Intended use |
-| --- | --- |
-| `NightCity-Mod-Manager-3.0.0-rc.3-arm64.zip` | Standalone app with its Python runtime, SDK headers, NightCityCheck loader example and license notices |
-| `NightCity-Mod-Manager-3.0.0-rc.3-source.zip` | Source snapshot for this candidate, including tests and GitHub workflows |
-| `SHA256SUMS` | SHA-256 digest for each ZIP |
+## Local build prerequisites
 
-The app has an ad-hoc signature. Apple has not notarized this candidate. Gatekeeper may require approval to open a downloaded copy. The app contains no game executable, mod collection, cloud credentials or framework release ZIPs.
+Use Apple Silicon, macOS 26 or later, the macOS 26 SDK with SwiftUI and Homebrew under `/opt/homebrew`. Run commands from the repository root. The marketing version is `3.0.0`, the release identifier is `3.0.0-rc.6`, the bundle build is `54` and the DLL export identifier is `3.0.0-rc.6-b54`.
 
-## Build and verify locally
-
-Use Apple Silicon, the macOS 26 SDK and Homebrew under `/opt/homebrew`. From a Git checkout with the release sources committed, run the following commands.
+Both variants require the pinned checker and address database. Place the original [RED4ext-macOS-arm64-0.3.0.zip](https://github.com/codeman101/RED4ext-macos/releases/tag/v0.3.0) in an independent directory and set the absolute path below. The alternative is an already provisioned `.local-ai/eval/loader/`. The bundler verifies each extracted tool against its pinned digest.
 
 ```sh
+export NIGHTCITY_FRAMEWORK_ZIPS="/absolute/path/to/qa-offline"
 brew install python@3.14 xz zstd cmake
-bash scripts/package_release.sh
-TEST_APP="$PWD/dist/Night City Mod Manager.app" python3 -B -m unittest discover -s tests -v
-(cd dist && shasum -a 256 -c SHA256SUMS)
+/opt/homebrew/bin/python3.14 -m venv .local-ai/venv
+.local-ai/venv/bin/python -m pip install --only-binary=:all: -r training/runtime-requirements.txt
+export NIGHTCITY_INCLUDE_WEIGHTS=0
 ```
 
-The build script reads the release identifier from `NightCityReleaseVersion` in `app/Info.plist`. The Apple marketing version is `3.0.0` and the build number is `29`. The packaging script checks the signed app after extracting the ZIP and checks its runtime library dependencies. When building from an extracted source ZIP, use `bash app/build.sh` to build the app without Git.
+For the smaller build, the app can fetch weights on request. For the full build, install `training/requirements.txt` in the same environment, run `.local-ai/venv/bin/python training/prepare_base.py` and set `NIGHTCITY_INCLUDE_WEIGHTS=1`. The bundled adapters are already trained. See [offline models](LOCAL_AI.md). Both variants include the runtime and adapters.
 
-For the clean-install integration test, set `NIGHTCITY_CLEAN_EXECUTABLE` to a locally owned, unmodified Steam Mac 2.5.0 executable and `NIGHTCITY_FRAMEWORK_ZIPS` to the folder containing both pinned upstream ZIPs before running the tests. Tests copy these inputs into disposable game directories. Gameplay, third-party mod behavior and online model quality require separate testing.
+## Build and verify
 
-## GitHub release
+Use `bash app/build.sh` to build just the app and its ZIP, including from an extracted source tree. To produce matching local distribution archives, use the following commands instead. Packaging requires a clean Git checkout and builds the app itself. Inspect both archive inventories before uploading.
 
-The public prerelease uses `v3.0.0-rc.3` and includes the internal RC.2 changes. The previous RC.1 release remains available. The manual **Build Mac release** workflow produces downloadable Actions artifacts with read-only repository access. See the [changelog](../CHANGELOG.md) for the version history.
+```sh
+bash scripts/package_release.sh
+codesign --verify --deep --strict "dist/Night City Mod Manager Preview.app"
+(cd dist && shasum -a 256 -c SHA256SUMS)
+git rev-parse HEAD
+unzip -z dist/NightCity-Mod-Manager-3.0.0-rc.6-source.zip
+```
 
-This project was developed with AI assistance.
+The source ZIP comment should match the intended commit. The packaging script checks the extracted app signature and runtime dependencies. Build 54 is ad hoc signed and has no Apple notarization. Mention this and the experimental compatibility limits in any prerelease notes.
+
+For the isolated regression use `bash scripts/test_isolated.sh` only with a packaged app and independent QA inputs. The runner requires an absolute `NIGHTCITY_CLEAN_EXECUTABLE` ending in `clean-fixture/Cyberpunk2077.orig` and `NIGHTCITY_FRAMEWORK_ZIPS` ending in `qa-offline` containing both [setup ZIPs](../README.md#set-up-a-clean-game). Provide the structural test archives through `NIGHTCITY_SAMPLE_ZIP` and `NIGHTCITY_SONGBIRD_ZIP` or the configured defaults in `.local-ai/eval/`. The runner isolates the home directory, denies network access and rejects skipped tests. Never point it at a live game or save directory.
+
+## GitHub prerelease
+
+The [RC.3 prerelease](https://github.com/chenxi101217/NightCity-Mod-Manager/releases/tag/v3.0.0-rc.3) has its own assets. Preserve existing tags and releases. After clearance, verify the intended repository and available tag, create a separate prerelease and disclose experimental behavior, signing status and AI assistance. The manual [Build Mac release](../.github/workflows/build.yml) workflow uses a checksummed RED4ext archive and produces Actions artifacts only for eligible trees. It does not publish a GitHub release.
+
+Use only the matching set below for this version. Never upload the entire `dist/` directory. It can contain unrelated experiments from older builds.
+
+| Local output | Purpose |
+| --- | --- |
+| `NightCity-Mod-Manager-3.0.0-rc.6-arm64.zip` | Apple Silicon app |
+| `NightCity-Mod-Manager-3.0.0-rc.6-source.zip` | Source from the same reviewed commit |
+| `SHA256SUMS` | SHA-256 digests for those two files |

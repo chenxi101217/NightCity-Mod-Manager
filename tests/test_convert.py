@@ -1,4 +1,5 @@
 """Generic mod conversion: any ZIP layout becomes a macOS-installable package."""
+import io
 import os
 os.environ["NIGHTCITY_LANG"] = "zh"  # assertions below use the Chinese UI strings
 import sys
@@ -75,6 +76,110 @@ class RedmodTest(ConvertBase):
         self.assertIn("r6/scripts/MyRedmod/extra.reds", names)
         self.assertFalse(any("audio/" in name for name in names))
         self.assertFalse(any(name.startswith("mods/") for name in names))
+
+    def test_redmod_published_without_mods_prefix_is_converted(self):
+        source = self.make_zip("WrappedRedmod", {
+            "MyRedmod/info.json": "{}",
+            "MyRedmod/archives/body.archive": HEADER,
+            "MyRedmod/body.archive.xl": 'name = "body"\n',
+            "MyRedmod/tweaks/gameplay.yaml": "- a: 1\n",
+            "MyRedmod/scripts/extra.reds": "module Extra\n",
+        })
+        result, complete = self.convert(source)
+        self.assertTrue(complete)
+        with zipfile.ZipFile(result) as z:
+            names = set(z.namelist())
+        self.assertIn("archive/pc/mod/body.archive", names)
+        self.assertIn("archive/pc/mod/body.archive.xl", names)
+        self.assertIn("r6/tweaks/MyRedmod/gameplay.yaml", names)
+        self.assertIn("r6/scripts/MyRedmod/extra.reds", names)
+        self.assertFalse(any(name.startswith("mods/") for name in names))
+        self.assertFalse(any(name.startswith("MyRedmod/") for name in names))
+
+    def test_other_mod_with_info_json_is_not_rewritten_as_redmod(self):
+        source = self.make_zip("MyTool", {
+            "MyTool/info.json": "{}",
+            "MyTool/init.lua": "print(1)\n",
+        })
+        with zipfile.ZipFile(source) as z:
+            parts = [parts for _, parts in mods.port_members(z)]
+        self.assertIn(["MyTool", "info.json"], parts)
+        self.assertIn(["MyTool", "init.lua"], parts)
+        self.assertFalse(any(item[0] == "mods" for item in parts))
+
+    def test_outer_wrapper_around_canonical_redmod_is_unwrapped(self):
+        source = self.make_zip("DoubleWrappedRedmod", {
+            "Release/mods/MyRedmod/info.json": "{}",
+            "Release/mods/MyRedmod/archives/body.archive": HEADER,
+            "Release/mods/MyRedmod/scripts/extra.reds": "module Extra\n",
+        })
+        result, complete = self.convert(source)
+        self.assertTrue(complete)
+        with zipfile.ZipFile(result) as z:
+            names = set(z.namelist())
+        self.assertIn("archive/pc/mod/body.archive", names)
+        self.assertIn("r6/scripts/MyRedmod/extra.reds", names)
+        self.assertFalse(any(name.startswith("Release/") for name in names))
+
+    def test_wrapped_redmod_with_r6_sibling_is_unwrapped_together(self):
+        source = self.make_zip("MixedWrapper", {
+            "Release/mods/M/info.json": "{}",
+            "Release/mods/M/scripts/a.reds": "module A\n",
+            "Release/r6/tweaks/a.yaml": "- a: 1\n",
+        })
+        result, complete = self.convert(source)
+        self.assertTrue(complete)
+        with zipfile.ZipFile(result) as z:
+            names = set(z.namelist())
+        self.assertIn("r6/scripts/M/a.reds", names)
+        self.assertIn("r6/tweaks/a.yaml", names)
+        self.assertFalse(any(name.startswith("Release/") for name in names))
+
+    def test_redmod_wrapper_with_only_info_and_unsupported_script_is_not_rewritten(self):
+        source = self.make_zip("WeakInfo", {
+            "M/info.json": "{}",
+            "M/scripts/setup.py": "print(1)\n",
+        })
+        with zipfile.ZipFile(source) as z:
+            parts = [parts for _, parts in mods.port_members(z)]
+        self.assertIn(["M", "scripts", "setup.py"], parts)
+        self.assertFalse(any(item[0] == "mods" for item in parts))
+        with self.assertRaises(mods.ModError):
+            self.convert(source)
+
+    def test_redmod_wrapper_with_windows_installer_still_blocks_complete_package(self):
+        source = self.make_zip("WrappedRuntime", {
+            "M/info.json": "{}",
+            "M/archives/body.archive": HEADER,
+            "M/archives/installer.exe": b"MZ",
+        })
+        self.assertEqual(self.convert(source), (None, False))
+
+    def test_redmod_wrapper_with_incomplete_marker_still_blocks_complete_package(self):
+        source = self.make_zip("WrappedIncomplete", {
+            "M/info.json": "{}",
+            "M/archives/body.archive": HEADER,
+            "M/NIGHTCITY-INCOMPLETE.txt": "partial\n",
+        })
+        self.assertEqual(self.convert(source), (None, False))
+
+    def test_redmod_wrapper_file_directory_conflict_raises(self):
+        source = self.make_zip("Conflict", {
+            "Release": "x",
+            "Release/mods/M/info.json": "{}",
+            "Release/mods/M/scripts/a.reds": "module A\n",
+        })
+        with self.assertRaises(mods.ModError):
+            self.convert(source)
+
+    def test_unnamed_zip_stream_members_work(self):
+        stream = io.BytesIO()
+        with zipfile.ZipFile(stream, "w") as z:
+            z.writestr("red4ext/plugins/Probe/Probe.dll", b"MZ")
+        stream.seek(0)
+        with zipfile.ZipFile(stream) as z:
+            parts = [parts for _, parts in mods.port_members(z)]
+        self.assertEqual(parts, [["red4ext", "plugins", "Probe", "Probe.dll"]])
 
 
 class LooseArchiveTest(ConvertBase):

@@ -34,7 +34,7 @@ def catalog(source, imported, root=None, profile="crossover"):
     for path in imported:
         entries.setdefault(Path(path), "imported")
     if not entries:
-        raise installer.ModError(tr("没有找到 ZIP。请选择包含“mods”和“前置mods”的来源文件夹，或添加 ZIP。"))
+        return []
     packages = []
     installer.progress("scan", 0, len(entries))
     for path, group in entries.items():
@@ -246,8 +246,28 @@ def execute(request, output):
     files = request.get("files", [])
     if command in ("storage", "clear-cache"):
         return storage_report(request, clear=command == "clear-cache")
+    if command in ("dll-export", "dll-trial", "mod-export", "mod-overview", "register-single"):
+        import mod_export
+        return mod_export.route(request)
+    if command == "dll-preview":
+        import mod_export
+        kind,lines = mod_export.overview(Path(request["zip"]))
+        if kind == "mod":
+            return {"inputKind":kind,"message":lines[0],"details":lines}
+        import dll_recovery
+        return dll_recovery.analyze(Path(request["zip"]))
     if command == "app-update":
         return app_update(request)
+    if command in ("local-model-status", "local-model-download", "local-preview"):
+        import local_port
+        if command == "local-model-status":
+            return local_port.status(verify=True)
+        if command == "local-model-download":
+            return local_port.fetch()
+        root = None
+        if request.get("zip") and profile == "native":
+            root = installer.find_game(profile, Path(request["game"]) if request.get("game") else None)
+        return local_port.propose(request, root)
     if command == "ai-search":
         import ai_port
         return ai_port.upstreams(request)
@@ -260,7 +280,11 @@ def execute(request, output):
             root = installer.find_game(profile, Path(request["game"]) if request.get("game") else None)
         except RECOVERABLE:
             root = None
-        return {"packages": catalog(source, files, root, profile), "message": tr("扫描完成")}
+        packages = catalog(source, files, root, profile)
+        if not packages:
+            return {"ok": False, "packages": [],
+                    "message": tr("没有找到 ZIP。请选择包含“mods”和“前置mods”的来源文件夹，或添加 ZIP。")}
+        return {"packages": packages, "message": tr("扫描完成")}
     if command == "port":
         action = request.get("portAction") or request.get("action")
         if action in ("import", "export"):
@@ -268,6 +292,28 @@ def execute(request, output):
             if action == "import":
                 return ai_port.import_port(request)
             return ai_port.export_port(request)
+        if profile == "native" and action == "package" and not request.get("exportPartial"):
+            import mod_export
+            # The legacy "port package" panel has no AI auto-port button, so it
+            # keeps the old missing-plugin wording and does not advertise an
+            # action the visible UI cannot perform.
+            result = mod_export.route({**request,"command":"mod-export","aiOffer":False})
+            result["port"] = {"action":"package","output":result.get("path"),
+                              "lines":result.get("details",[])+[result["message"]],
+                              "complete":bool(result.get("path")), "zip":request["zip"]}
+            return result
+        if profile == "native" and action == "register":
+            import mod_export
+            if mod_export.overview(Path(request["zip"]))[0]=="dll":
+                answer=mod_export.route({**request,"command":"register-single"})
+                return {**answer,"port":{"action":action,"lines":[answer["message"],*answer.get("details",[])]}}
+            installer.register_port(Path(request["zip"]),Path(request["macZip"]),source,None,profile,
+                                    target_uuid=mod_export.target_uuid())
+            lines = output.getvalue().splitlines()
+            return {"port":{"action":action,"lines":lines},"message":lines[-1]}
+        if action == "classify" and profile == "native":
+            import mod_export
+            return mod_export.route({**request,"command":"mod-overview"})
         if action == "classify":
             zip_path = Path(request["zip"])
             code = installer.mod_classify(zip_path, source, None, profile)
@@ -279,11 +325,6 @@ def execute(request, output):
         if action == "analyze":
             zip_path = Path(request["zip"])
             lookup = None
-            if profile == "native" and (source / "mac-ports").is_dir():
-                try:
-                    lookup = installer.find_game(profile, Path(request["game"]) if request.get("game") else None)
-                except RECOVERABLE:
-                    pass
             code = installer.port_analyze(zip_path, lookup, source, profile)
             return {"ok": True, "port": {"action": "analyze", "code": code, "zip": str(zip_path),
                                          "lines": output.getvalue().splitlines()},

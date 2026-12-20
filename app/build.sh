@@ -4,7 +4,7 @@ set -euo pipefail
 proj="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-app="$work/Night City Mod Manager.app"
+app="$work/Night City Mod Manager Preview.app"
 apple_dir="$app/Contents"
 resources="$apple_dir/Resources"
 runtime="$resources/Runtime"
@@ -36,7 +36,7 @@ rsync -a --exclude lib-dynload --exclude __pycache__ --exclude '*.pyc' --exclude
 for module in _bisect _blake2 _bz2 _codecs_cn _codecs_hk _codecs_iso2022 _codecs_jp _codecs_kr \
     _codecs_tw _csv _decimal _heapq _json _lzma _md5 _multibytecodec _posixsubprocess \
     _random _sha1 _sha2 _sha3 _struct _uuid _zstd array binascii fcntl grp math select \
-    unicodedata zlib; do
+    unicodedata zlib pyexpat; do
   cp "$prefix/lib/python3.14/lib-dynload/"$module.*.so "$stdlib/lib-dynload/"
 done
 cp /opt/homebrew/opt/mpdecimal/COPYRIGHT.txt "$resources/Licenses/mpdecimal.txt"
@@ -58,6 +58,7 @@ for module in "$stdlib"/lib-dynload/_decimal*.so "$stdlib"/lib-dynload/_lzma*.so
   fi
 done
 cp Info.plist "$apple_dir/"
+/opt/homebrew/bin/python3.14 -B "$proj/scripts/bundle_local_ai.py" "$resources"
 
 mkdir -p "$resources/port-kit/ports"
 rsync -a --exclude .DS_Store "$proj/port-kit/sdk" "$resources/port-kit/"
@@ -72,8 +73,8 @@ codesign --verify --deep --strict "$app"
 mkdir -p "$proj/dist"
 ditto -c -k --keepParent --norsrc "$app" "$work/$artifact"
 mv "$work/$artifact" "$proj/dist/"
-mkdir -p "$proj/dist/Night City Mod Manager.app"
-rsync -a --delete "$app/" "$proj/dist/Night City Mod Manager.app/"
-codesign --verify --deep --strict "$proj/dist/Night City Mod Manager.app"
+mkdir -p "$proj/dist/Night City Mod Manager Preview.app"
+rsync -a --delete "$app/" "$proj/dist/Night City Mod Manager Preview.app/"
+codesign --verify --deep --strict "$proj/dist/Night City Mod Manager Preview.app"
 (cd "$proj/dist" && shasum -a 256 "$artifact" > SHA256SUMS)
 echo "Built $proj/dist"

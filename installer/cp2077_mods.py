@@ -11,6 +11,7 @@ from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 import fcntl
 import hashlib
+from io import BytesIO
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -147,16 +148,29 @@ SEP_ERR = "; " if os.environ.get("NIGHTCITY_LANG", "zh").lower().startswith("en"
 
 
 def inspect(path, *, identify_frameworks=True):
+    return _inspect_members(path, identify_frameworks=identify_frameworks)
+
+
+def _inspect_members(path, *, identify_frameworks=True, staged_paths=None, manual_export=False):
+    """Scan ZIP names or a private, in-memory mapping of numbered staging slots.
+
+    The regular archive entry point never reads a path mapping from the archive.
+    """
+    if staged_paths is not None and not isinstance(path, BytesIO):
+        raise ModError(tr("预览后文件状态发生变化，请重新预览再安装。"))
     package = Package(path)
     with ZipFile(path) as archive:
         files = archive.infolist()
         if len(files) > 50_000 or sum(i.file_size for i in files) > 40 * 1024**3:
             raise ModError(tr("压缩包太大 {p0}").format(p0=path.name))
+        if staged_paths is not None:
+            if [info.orig_filename for info in files] != [f"slot-{i}.bin" for i in range(len(staged_paths))]:
+                raise ModError(tr("预览后文件状态发生变化，请重新预览再安装。"))
         names = set()
-        for info in files:
+        for index, info in enumerate(files):
             if info.is_dir():
                 continue
-            parts = relative_path(info.orig_filename)
+            parts = relative_path(info.orig_filename if staged_paths is None else staged_paths[index])
             if "__MACOSX" in parts or parts[-1] == ".DS_Store" or parts[-1].startswith("._"):
                 continue
             mode = stat.S_IFMT(info.external_attr >> 16)
@@ -167,6 +181,15 @@ def inspect(path, *, identify_frameworks=True):
                 package.errors.append(tr("此包仅供移植使用，无法安装。"))
                 continue
             target = payload_path(parts)
+            if manual_export:
+                from runtime_cache import ROUTE_PATH, ROUTE_BYTES
+                if ("/".join(parts)==ROUTE_PATH and info.file_size==len(ROUTE_BYTES)
+                        and archive.read(info)==ROUTE_BYTES):
+                    target=ROUTE_PATH
+            if staged_paths is not None:
+                from runtime_cache import ROUTE_PATH
+                if "/".join(parts) == ROUTE_PATH:
+                    target = ROUTE_PATH
             if target is None:
                 if not re.match(r"^(readme|license|changelog|credits|notice)(\.|$)", parts[-1], re.I):
                     package.errors.append(tr("无法识别安装位置 {p0}").format(p0=info.filename))
@@ -555,7 +578,7 @@ def setup_tracked(root):
 
 def setup_cache_dir():
     """Verified download cache so repeat setups do not hit the network again."""
-    return Path.home() / "Library/Application Support/Night City Mod Manager/native-setup"
+    return Path.home() / "Library/Application Support/Night City Mod Manager AI/native-setup"
 
 
 def download_release(url, target, label):
@@ -721,6 +744,10 @@ def archives(source, folders):
 
 def choose_packages(args, root, profile):
     chosen = [inspect(p.expanduser()) for p in args.zip_files]
+    return resolve_packages(args, root, profile, chosen)
+
+
+def resolve_packages(args, root, profile, chosen):
     for item in chosen:
         if item.errors:
             raise ModError(f"{item.path.name}：{SEP_ERR.join(item.errors)}")
@@ -799,10 +826,14 @@ def choose_packages(args, root, profile):
 def plan(args, root):
     binary, game_info = check_game(root, args.profile)
     packages = choose_packages(args, root, args.profile)
+    return plan_destinations(args.profile, root, game_info, packages)
+
+
+def plan_destinations(profile, root, game_info, packages):
     destinations = {}
     conflicts = {}
     print(tr("安装顺序 → ") + " → ".join(item.path.name for item in packages))
-    if args.profile == "native":
+    if profile == "native":
         verdict, note = support_verdict(game_info, red4ext_info(root))
         if verdict != "ok":
             print(tr("注意：{p0}。现在可以照常安装文件，但安装后需等 RED4ext 更新才能在游戏中生效。").format(p0=note))
@@ -811,7 +842,7 @@ def plan(args, root):
     for item in packages:
         for info, rel in item.members:
             suffix = PurePosixPath(rel).suffix.lower()
-            if args.profile == "native":
+            if profile == "native":
                 if suffix in WINDOWS_ONLY or rel.lower().startswith("bin/x64/plugins/"):
                     raise ModError(
                         tr("{p0} 的核心组件是 Windows 版 RED4ext 插件 {p1}：原生 macOS 游戏无法加载 .dll/.exe/.asi。请改用作者发布的 macOS 版（.dylib，例如 Codeware/ArchiveXL/TweakXL 都有 Mac 构建）；若作者没有提供 Mac 版，此 Mod 只能配合 CrossOver 的 Windows 版游戏安装。").format(p0=item.path.name, p1=rel))
@@ -935,11 +966,14 @@ UNFINISHED = ("pending", "rolling-back")
 
 
 def restore(root, transaction, data):
+    from runtime_cache import LOG_PATH, ROUTE_PATH, ROUTE_BYTES
     rows = data["files"]
     actions = []
     for row in rows:
         rel = row["path"]
-        if payload_path(relative_path(rel)) != rel and rel not in NATIVE_SETUP_PATHS:
+        managed_extra = ((rel == LOG_PATH and row.get("runtime") == "xml-cache-v1")
+                         or (rel == ROUTE_PATH and row.get("new") == hashlib.sha256(ROUTE_BYTES).hexdigest()))
+        if not managed_extra and payload_path(relative_path(rel)) != rel and rel not in NATIVE_SETUP_PATHS:
             raise ModError(tr("回退记录包含无效安装位置 {p0}").format(p0=rel))
         if rel == MAC_EXE and not row.get("old"):
             raise ModError(tr("回退记录包含无效安装位置 {p0}").format(p0=rel))
@@ -949,24 +983,40 @@ def restore(root, transaction, data):
         old_hash = row["old"]
         if old_hash is not None and (not backup.is_file() or digest(backup) != old_hash):
             raise ModError(tr("备份缺失或已改变 {p0}").format(p0=rel))
-        if current_hash == old_hash:
+        runtime = row.get("runtime")
+        if runtime is not None:
+            import runtime_cache
+            if runtime!="xml-cache-v1" or row["new"]!=transaction.name:
+                runtime_cache.fail()
+            if not runtime_cache.owns(target,transaction.name,rel,current_hash):
+                if current_hash == old_hash:
+                    continue
+                runtime_cache.fail()
+        elif current_hash == old_hash:
             continue
-        if current_hash != row["new"]:
+        elif current_hash != row["new"]:
             raise ModError(tr("文件在安装后已变化，已停止回退 {p0}").format(p0=rel))
-        actions.append((rel, backup if old_hash else None, current_hash, old_hash))
+        actions.append((rel, backup if old_hash else None, current_hash, old_hash, runtime))
     journal = game_path(transaction, "journal.json")
     # A failed preflight must leave a completed installation untouched.
     write_json(journal, {**data, "status": "rolling-back"})
     progress("restore", 0, len(actions))
-    for index, (rel, backup, current_hash, old_hash) in enumerate(reversed(actions), 1):
+    for index, (rel, backup, current_hash, old_hash, runtime) in enumerate(reversed(actions), 1):
         if backup is not None:
             temp = game_path(transaction, "restore-tmp")
-            shutil.copy2(backup, temp)
+            if runtime or (rel.startswith("red4ext/plugins/") and rel.endswith(".dylib")
+                           and any(row.get("runtime") for row in rows)):
+                import runtime_cache
+                runtime_cache.copy_preserving_metadata(backup,temp)
+            else:
+                shutil.copy2(backup, temp)
             if digest(temp) != old_hash:
                 raise ModError(tr("备份缺失或已改变 {p0}").format(p0=rel))
         target = game_path(root, rel)
         if not target.is_file() or digest(target) != current_hash:
             raise ModError(tr("文件在安装后已变化，已停止回退 {p0}").format(p0=rel))
+        if runtime and not runtime_cache.owns(target,transaction.name,rel,current_hash):
+            runtime_cache.fail()
         if backup is None:
             target.unlink()
         else:
@@ -1002,7 +1052,7 @@ def incomplete(state):
 
 
 def install(root, entries, replace, profile="crossover", expected=None, setup_hash=None,
-            takeover=False):
+            takeover=False, runtime_outputs=None):
     with lock(root) as state:
         unfinished = incomplete(state)
         if unfinished:
@@ -1010,6 +1060,12 @@ def install(root, entries, replace, profile="crossover", expected=None, setup_ha
         pending = changes(root, entries)
         if expected is not None and (not isinstance(expected, list) or len(expected) != len(pending)):
             raise ModError(tr("预览后文件状态发生变化，请重新预览再安装。"))
+        if runtime_outputs is not None:
+            import runtime_cache
+            if profile!="native" or setup_hash is not None or expected is None or not pending:
+                runtime_cache.fail()
+            if not replace and any(v is not None for v in runtime_outputs[1].values()):
+                runtime_cache.fail()
         if setup_hash is not None:
             if digest(game_path(root, MAC_EXE)) != setup_hash:
                 raise ModError(tr("预览后文件状态发生变化，请重新预览再安装。"))
@@ -1053,7 +1109,10 @@ def install(root, entries, replace, profile="crossover", expected=None, setup_ha
                     if exists:
                         backup = transaction / "backup" / rel
                         backup.parent.mkdir(parents=True, exist_ok=True)
-                        shutil.copy2(target, backup)
+                        if runtime_outputs is not None and rel==runtime_outputs[0]:
+                            runtime_cache.copy_preserving_metadata(target,backup)
+                        else:
+                            shutil.copy2(target, backup)
                         old_hash = digest(backup)
                         if setup_hash is not None and rel == MAC_EXE and old_hash != setup_hash:
                             raise ModError(tr("预览后文件状态发生变化，请重新预览再安装。"))
@@ -1062,9 +1121,12 @@ def install(root, entries, replace, profile="crossover", expected=None, setup_ha
                         raise ModError(tr("预览后文件状态发生变化，请重新预览再安装。"))
                     rows.append({"path": rel, "old": old_hash, "new": new_hash})
                     progress("stage", len(rows), len(pending))
-            data = {"status": "pending", "files": rows, "createdAt": time.time(),
+            reserved = runtime_cache.reserve(root,transaction,rows,runtime_outputs) if runtime_outputs is not None else []
+            data = {"status": "pending", "files": rows+reserved, "createdAt": time.time(),
                     "kind": "frameworks" if setup_hash is not None else "mods",
                     "sources": [] if setup_hash is not None else list(dict.fromkeys(p[0].name for p in pending))}
+            if runtime_outputs is not None:
+                runtime_cache.stamp(root,transaction,data,runtime_outputs)
             write_json(journal, data)
             print(tr("回退编号 {p0}").format(p0=transaction.name), flush=True)
             progress("commit", 0, len(rows))
@@ -1258,7 +1320,7 @@ def port_kit():
 
 def user_ports_dir():
     """Ports imported by the user (shared port projects work without any AI service)."""
-    return Path.home() / "Library/Application Support/Night City Mod Manager/port-kit/ports"
+    return Path.home() / "Library/Application Support/Night City Mod Manager AI/port-kit/ports"
 
 
 def valid_plugin_name(name):
@@ -1285,10 +1347,16 @@ def find_ports(kit):
     return ports
 
 
+def _archive_name(archive):
+    """Display name for a ZipFile; in-memory archives may have no filename."""
+    filename = getattr(archive, "filename", None)
+    return Path(filename).name if filename else "ZIP"
+
+
 def port_members(archive):
     members = archive.infolist()
     if len(members) > 50_000 or sum(m.file_size for m in members) > 40 * 1024**3:
-        raise ModError(tr("压缩包太大 {p0}").format(p0=Path(archive.filename).name))
+        raise ModError(tr("压缩包太大 {p0}").format(p0=_archive_name(archive)))
     files = []
     seen = set()
     for member in members:
@@ -1299,11 +1367,15 @@ def port_members(archive):
             continue
         key = folded("/".join(parts))
         if key in seen:
-            raise ModError(tr("{p0} 有重复目标 {p1}").format(p0=Path(archive.filename).name, p1=key))
+            raise ModError(tr("{p0} 有重复目标 {p1}").format(p0=_archive_name(archive), p1=key))
         seen.add(key)
         if member.flag_bits & 1 or stat.S_IFMT(member.external_attr >> 16) not in (0, stat.S_IFREG):
             raise ModError(tr("{p0} 包含加密文件、符号链接或特殊文件").format(p0=member.filename))
         files.append((member, parts))
+    # Detect a REDmod wrapper before root prefixes are normalised.  A wrapper
+    # that also contains ``r6/...`` siblings would otherwise be split into
+    # several unrelated top-level trees before the check.
+    files = _redmod_wrapped_members(files, _archive_name(archive))
     # Use the same game-relative paths for analysis, extraction and installation.
     normalized = []
     seen.clear()
@@ -1322,10 +1394,89 @@ def port_members(archive):
                 break
         key = folded("/".join(parts))
         if key in seen:
-            raise ModError(tr("{p0} 有重复目标 {p1}").format(p0=Path(archive.filename).name, p1=key))
+            raise ModError(tr("{p0} 有重复目标 {p1}").format(p0=_archive_name(archive), p1=key))
         seen.add(key)
         normalized.append((member, parts))
     return normalized
+
+
+def _redmod_payload(parts):
+    """Whether a wrapper-relative path is a recognisable REDmod payload."""
+    if not parts:
+        return False
+    head = folded(parts[0])
+    suffix = Path(parts[-1]).suffix.lower()
+    if len(parts) == 1:
+        return suffix in (".archive", ".xl")
+    if head == "archives":
+        return suffix in (".archive", ".xl")
+    if head == "tweaks":
+        return suffix in (".yaml", ".yml", ".tweak", ".json")
+    if head == "scripts":
+        return suffix in (".script", ".reds")
+    if head == "r6":
+        return (len(parts) >= 3
+                and folded(parts[1]) in {"scripts", "tweaks", "input", "config", "cache"}
+                and suffix not in WINDOWS_ONLY and suffix not in UNSUPPORTED_HINT)
+    if head in {"engine", "user", "custom"}:
+        return (suffix not in WINDOWS_ONLY and suffix not in UNSUPPORTED_HINT
+                and suffix not in {".py", ".sh", ".pl", ".rb", ".js", ".ts", ".lua"})
+    return False
+
+
+def _redmod_wrapped_members(normalized, archive_name):
+    """Rewrite a REDmod ZIP whose top level is the mod folder itself.
+
+    REDmod authors often publish ``MyMod/info.json`` with ``scripts/`` and
+    ``tweaks/`` beside it instead of the canonical ``mods/MyMod/...``.
+    ``redmod_targets`` only understands the canonical shape, so accept the
+    common wrapper form in memory.  A wrapper around an already canonical
+    ``wrapper/mods/MyMod/...`` layout is unwrapped too.
+    """
+    if not normalized:
+        return normalized
+    tops = {folded(parts[0]) for _, parts in normalized if parts}
+    if len(tops) != 1:
+        return normalized
+    only = next(iter(tops))
+    known = {folded(prefix[0]) for prefix in LAYOUTS} | {
+        REDMOD_ROOT, "r6", "engine", "red4ext", "archive", "bin", "user",
+    }
+    if only in known:
+        return normalized
+    has_info = False
+    nested_mods = False
+    payload = False
+    for _, parts in normalized:
+        if not parts or folded(parts[0]) != only:
+            continue
+        if len(parts) == 2 and folded(parts[1]) == "info.json":
+            has_info = True
+        if _redmod_payload(parts[1:]):
+            payload = True
+        if (len(parts) == 4 and folded(parts[1]) == REDMOD_ROOT
+                and folded(parts[3]) == "info.json"):
+            nested_mods = True
+    # ``info.json`` alone is too weak: many non-REDmod archives contain one.
+    # Require at least one recognisable REDmod payload beside it.
+    if not ((has_info and payload) or nested_mods):
+        return normalized
+    if nested_mods:
+        rewritten = [(member, parts[1:]) for member, parts in normalized]
+    else:
+        rewritten = [(member, [REDMOD_ROOT, parts[0], *parts[1:]])
+                     for member, parts in normalized]
+    result = []
+    seen = set()
+    for member, parts in rewritten:
+        if not parts:
+            raise ModError(tr("{p0} 中有同名文件与目录冲突").format(p0=archive_name))
+        key = folded("/".join(parts))
+        if key in seen:
+            raise ModError(tr("{p0} 有重复目标 {p1}").format(p0=archive_name, p1=key))
+        seen.add(key)
+        result.append((member, parts))
+    return result
 
 
 def zip_plugin_dirs(zip_path):
@@ -1337,16 +1488,29 @@ def zip_plugin_dirs(zip_path):
     return dirs
 
 
+NATIVE_DECL = re.compile(
+    r"^(?P<mods>(?:(?:public|private|protected|final|static|abstract|native|cb|exec|persistent)\s+)+)"
+    r"(?P<kind>func|struct|class|let|enum)\s+(?P<name>[A-Za-z_]\w*)"
+)
+
+
 def parse_native_surface(text, source_name):
-    """Extract public native functions, structs, classes, and fields from redscript."""
+    """Extract native functions, structs, classes, fields and enums from redscript.
+
+    REDscript permits other modifiers on native declarations (for example
+    ``public static native func`` or ``public abstract native class``).  Match
+    the same modifier-aware shape as ``mod_export.interface`` so overview and
+    AI eligibility cannot disagree about a ZIP's declarations.
+    """
     surface = []
     for number, line in enumerate(text.splitlines(), 1):
         stripped = line.strip()
-        if not stripped.startswith("public native"):
-            continue
-        match = re.match(r"public\s+native\s+(?P<kind>func|struct|class|let)\s+(?P<name>[A-Za-z_][\w]*)",
-                         stripped)
-        if not match:
+        match = NATIVE_DECL.match(stripped)
+        modifiers = match.group("mods").split() if match else []
+        # Keep the existing contract: only public native declarations describe
+        # an interface this tooling can port.  Extra modifiers such as static or
+        # abstract are now accepted alongside public + native.
+        if not match or "public" not in modifiers or "native" not in modifiers:
             continue
         surface.append({
             "kind": match.group("kind"),
@@ -1438,10 +1602,12 @@ def port_analyze(zip_path, root=None, source=None, profile="native"):
     return overall
 
 
-def port_build(root, profile, port):
+def port_build(root, profile, port, *, offline_tools=None, kit=None):
     if profile != "native":
         raise ModError(tr("dylib 重建仅适用于 Steam Mac 原生配置"))
-    kit = port_kit()
+    kit = Path(kit).expanduser().resolve() if kit is not None else port_kit()
+    if not (kit / "sdk" / "include").is_dir():
+        raise ModError(tr("移植工具包缺少 SDK：{path}").format(path=kit / "sdk"))
     cmake = shutil.which("cmake") or shutil.which("cmake", path="/opt/homebrew/bin:/usr/local/bin")
     if not cmake:
         raise ModError(tr("缺少 CMake。请安装 CMake 和 Xcode 命令行工具。"))
@@ -1468,8 +1634,11 @@ def port_build(root, profile, port):
         raise ModError(tr("编译完成但未找到 {p0}").format(p0=dylib_name))
     subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", str(dylib)], check=True,
                    capture_output=True, text=True)
-    gate = subprocess.run([str(game_path(root, "red4ext/bin/red4ext_plugin_check")),
-                           str(game_path(root, "red4ext/bin/x64/cyberpunk2077_addresses.json")),
+    checker = (offline_tools / "red4ext_plugin_check" if offline_tools is not None
+               else game_path(root, "red4ext/bin/red4ext_plugin_check"))
+    database = (offline_tools / "cyberpunk2077_addresses.json" if offline_tools is not None
+                else game_path(root, "red4ext/bin/x64/cyberpunk2077_addresses.json"))
+    gate = subprocess.run([str(checker), str(database),
                            str(dylib)], capture_output=True, text=True)
     if gate.returncode or "OK" not in gate.stdout:
         raise ModError(tr("重建的 {p0} 未通过装载器门禁：RED4ext 地址库与当前游戏版本不匹配，请先安装适配新版游戏的 RED4ext 发布，再重试").format(p0=dylib_name))
@@ -1515,10 +1684,13 @@ def content_key(archive, members):
     return result.hexdigest()
 
 
-def register_port(windows, mac, source, root, profile):
+def register_port(windows, mac, source, root, profile, *, target_uuid=None):
     if profile != "native":
         raise ModError(tr("请先选择 Steam Mac 原生版。"))
-    _, game = check_game(root, profile)
+    if target_uuid:
+        game = {"uuid": target_uuid}
+    else:
+        _, game = check_game(root, profile)
     original = inspect(windows, identify_frameworks=False)
     if original.errors:
         raise ModError("\n".join(original.errors))
@@ -1566,11 +1738,11 @@ def register_port(windows, mac, source, root, profile):
     print(tr("配套 Mac 发行包已登记，之后会自动匹配。"))
 
 
-def library_matches(windows, source, root, profile):
+def library_matches(windows, source, root, profile, *, target_uuid=None):
     """Prefer a whole-release match. Reuse standalone plugin releases inside other mods."""
     if profile != "native" or source is None or not (source / "mac-ports").is_dir():
         return {}
-    uuid = native_game_info(root).get("uuid")
+    uuid = target_uuid or native_game_info(root).get("uuid")
     if not uuid or not (library := source / "mac-ports" / uuid).is_dir():
         return {}
     package = inspect(windows, identify_frameworks=False)
@@ -1642,7 +1814,7 @@ def redmod_targets(parts):
     if lower[0] == "archives":
         name = rest[-1]
         if Path(name).suffix.lower() not in (".archive", ".xl"):
-            return None, ""
+            return None, tr("  无法识别 REDmod 资源格式 → {p0}").format(p0="/".join(rest))
         target = ["archive", "pc", "mod", *rest[1:]]
         return target, tr("  REDmod 资源 → archive/pc/mod/{p0}").format(p0="/".join(rest[1:]))
     if lower[0] == "tweaks":
