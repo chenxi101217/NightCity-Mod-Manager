@@ -7,6 +7,19 @@ jobs:
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
+      - name: Prepare pinned RED4ext build tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools_dir="$RUNNER_TEMP/qa-offline"
+          mkdir -p "$tools_dir"
+          cd "$tools_dir"
+          archive="RED4ext-macOS-arm64-0.3.0.zip"
+          curl --fail --location --retry 3 --output "$archive" \
+            "https://github.com/codeman101/RED4ext-macos/releases/download/v0.3.0/$archive"
+          echo "135482a1c680de13bdb0b7b2d93b902faab1c6d98b5c61624826eea35f33dd1c  $archive" | shasum -a 256 -c -
+          mkdir -p "$GITHUB_WORKSPACE/.local-ai/eval/loader"
+          unzip -p "$archive" 'RED4ext-macOS-arm64-0.3.0/red4ext/bin/x64/cyberpunk2077_addresses.json' > "$GITHUB_WORKSPACE/.local-ai/eval/loader/cyberpunk2077_addresses.json"
       - run: python3 -B -m unittest discover -s tests -v
       - run: swiftc -target arm64-apple-macos26.0 -parse-as-library -typecheck app/NightCity.swift
       - run: swiftc -target arm64-apple-macos26.0 -parse-as-library -swift-version 6 -strict-concurrency=complete -warn-concurrency -typecheck app/NightCity.swift

@@ -23,6 +23,10 @@ jobs:
             "https://github.com/codeman101/RED4ext-macos/releases/download/v0.3.0/$archive"
           echo "135482a1c680de13bdb0b7b2d93b902faab1c6d98b5c61624826eea35f33dd1c  $archive" | shasum -a 256 -c -
       - run: NIGHTCITY_FRAMEWORK_ZIPS="$RUNNER_TEMP/qa-offline" NIGHTCITY_INCLUDE_WEIGHTS=0 bash scripts/package_release.sh
+      - name: Prepare the address database for source bridge tests
+        run: |
+          mkdir -p .local-ai/eval/loader
+          cp "dist/Night City Mod Manager Preview.app/Contents/Resources/PortTools/cyberpunk2077_addresses.json" .local-ai/eval/loader/
       - run: TEST_APP="$PWD/dist/Night City Mod Manager Preview.app" python3 -B -m unittest discover -s tests -v
       - uses: actions/upload-artifact@v4
         with:

@@ -39,6 +39,13 @@ unzip -z dist/NightCity-Mod-Manager-3.0.0-rc.6-source.zip
 
 The source ZIP comment should match the intended commit. The packaging script checks the extracted app signature and runtime dependencies. Build 54 is ad hoc signed and has no Apple notarization. Mention this and the experimental compatibility limits in any prerelease notes.
 
+The source bridge tests read the address database from the checkout. After building the app, copy its pinned database into the local evaluation directory before running the tests. The source bridge verifies the SHA-256 on use.
+
+```sh
+mkdir -p .local-ai/eval/loader
+cp "dist/Night City Mod Manager Preview.app/Contents/Resources/PortTools/cyberpunk2077_addresses.json" .local-ai/eval/loader/
+```
+
 For the isolated regression use `bash scripts/test_isolated.sh` only with a packaged app and independent QA inputs. The runner requires an absolute `NIGHTCITY_CLEAN_EXECUTABLE` ending in `clean-fixture/Cyberpunk2077.orig` and `NIGHTCITY_FRAMEWORK_ZIPS` ending in `qa-offline` containing both [setup ZIPs](../README.md#set-up-a-clean-game). Provide the structural test archives through `NIGHTCITY_SAMPLE_ZIP` and `NIGHTCITY_SONGBIRD_ZIP` or the configured defaults in `.local-ai/eval/`. The runner isolates the home directory, denies network access and rejects skipped tests. Never point it at a live game or save directory.
 
 ## GitHub prerelease
