@@ -2,13 +2,13 @@
 
 在 Apple Silicon Mac 上管理《赛博朋克 2077》Mod。安装前可查看将要写入的文件，安装后可按记录回退。支持 Steam Mac 原生版和 CrossOver 容器内的 Windows 版，也可以把部分 Windows Mod 转为原生 Mac 安装包。
 
-[**公开版 RC.6 下载与校验值**](https://github.com/chenxi101217/NightCity-Mod-Manager/releases/tag/v3.0.0-rc.6) · [English](README.md) · [更新记录](CHANGELOG.md)
+[**下载 Apple Silicon 版**](https://github.com/chenxi101217/NightCity-Mod-Manager/releases/download/v3.0.0-rc.7/NightCity-Mod-Manager-3.0.0-rc.7-arm64.zip) · [发布说明及校验值](https://github.com/chenxi101217/NightCity-Mod-Manager/releases/tag/v3.0.0-rc.7) · [English](README.md) · [更新记录](CHANGELOG.md)
 
-> **3.0.0-rc.7 · 构建 55 · 本地试用版 · macOS 26 或更高版本**
+> **3.0.0-rc.7 · 构建 55 · 公开预发布版 · macOS 26 或更高版本**
 >
-> RC.7 尚未发布到 GitHub。请使用随附的 App 或同目录中的 RC.7 压缩包。此版本仍在测试中，兼容性取决于游戏版本和具体 Mod。
+> 此版本仍在测试中，部分功能可能无法正常工作。兼容性取决于游戏版本和具体 Mod。
 
-![RC.6 · Mac 移植与 AI 的四种任务，当前选择转换 Mod ZIP](docs/preview-zh.png)
+![RC.7 · Mac 移植与 AI 的四种任务，当前选择转换 Mod ZIP](docs/preview-zh.png)
 
 ## 第一次安装 Mod
 

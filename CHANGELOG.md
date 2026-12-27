@@ -2,9 +2,9 @@
 
 Each release candidate has one entry. Build numbers identify iterations within a candidate. The [public RC.3 prerelease](https://github.com/chenxi101217/NightCity-Mod-Manager/releases/tag/v3.0.0-rc.3) includes RC.2. RC.4 and RC.5 were local previews.
 
-## 3.0.0-rc.7 — Local preview · Build 55
+## [3.0.0-rc.7](https://github.com/chenxi101217/NightCity-Mod-Manager/releases/tag/v3.0.0-rc.7) — Public prerelease · Build 55
 
-This local preview keeps RC.6 preferences and the existing model cache. It has no public release tag.
+Upgrading from RC.6 preserves your preferences and the existing model cache.
 
 - Guide first-time users through language, appearance, edition, directory checks and mod sources. Reopen the guide from Help & Feedback.
 - Show five Mac framework checks with file ownership, architecture, permissions and pinned download targets in Status & Health.

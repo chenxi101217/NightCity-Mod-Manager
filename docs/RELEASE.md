@@ -1,6 +1,6 @@
 # Release checklist
 
-**Night City Mod Manager · 3.0.0-rc.7 · Build 55 · Local preview**
+**Night City Mod Manager · 3.0.0-rc.7 · Build 55 · Public prerelease**
 
 ## Before publishing
 
