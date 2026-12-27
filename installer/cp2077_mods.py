@@ -595,7 +595,7 @@ def download_release(url, target, label):
             part.replace(target)
             return True
         # Range ignored or rejected. Restart only the unverified transfer.
-        if run.returncode in (33, 36) or (run.returncode == 22 and run.stdout.strip() == "416"):
+        if run.returncode in (33, 36) or (run.returncode == 22 and (run.stdout or "").strip() == "416"):
             part.unlink(missing_ok=True)
         if attempt == 2:
             return False
@@ -1054,6 +1054,7 @@ def restore_actions(root, transaction, data, projected=None):
 
 
 def restore(root, transaction, data):
+    import runtime_cache
     rows = data["files"]
     actions = restore_actions(root, transaction, data)
     journal = game_path(transaction, "journal.json")
@@ -1065,8 +1066,7 @@ def restore(root, transaction, data):
             temp = game_path(transaction, "restore-tmp")
             if runtime or (rel.startswith("red4ext/plugins/") and rel.endswith(".dylib")
                            and any(row.get("runtime") for row in rows)):
-                import runtime_cache
-                runtime_cache.copy_preserving_metadata(backup,temp)
+                runtime_cache.copy_preserving_metadata(backup, temp)
             else:
                 shutil.copy2(backup, temp)
             if digest(temp) != old_hash:

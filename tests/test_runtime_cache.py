@@ -101,6 +101,19 @@ class RuntimeCacheTest(unittest.TestCase):
         self.assertFalse(self.file.exists())
         self.assertFalse((self.root / self.owner).exists())
 
+    def test_bulk_rollback_projects_metadata_for_identical_bytes(self):
+        first = self.stage()
+        self.file.write_bytes(b"same bytes")
+        self.mark(first)
+        second = self.stage(b"second")
+        self.mark(second)
+        mods.reset(self.root)
+        self.assertFalse(self.file.exists())
+        self.assertFalse((self.root / self.owner).exists())
+        for token in (first, second):
+            journal = self.root / mods.STATE / token / "journal.json"
+            self.assertEqual(json.loads(journal.read_text())["status"], "rolled-back")
+
     def test_never_run_leaves_preexisting_file_untouched(self):
         self.file.write_bytes(b"external")
         before = self.file.stat().st_ino
