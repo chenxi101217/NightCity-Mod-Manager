@@ -583,7 +583,17 @@ enum Backend {
             process.standardOutput = output
             process.standardError = errors  // keep stderr away from the JSON stream
             let payload = try JSONEncoder().encode(request)
-            try process.run()
+            // Swift tasks may resume on a different worker after draining stderr.
+            // Register before launch so a fast exit never depends on that worker's run loop.
+            let exited = DispatchGroup()
+            exited.enter()
+            process.terminationHandler = { _ in exited.leave() }
+            do {
+                try process.run()
+            } catch {
+                exited.leave()
+                throw error
+            }
             cancellation?.attach(process)
             let stream = errors.fileHandleForReading
             let reader = Task.detached { readEvents(stream, report: report) }
@@ -597,7 +607,9 @@ enum Backend {
             }
             let data = output.fileHandleForReading.readDataToEndOfFile()
             let errorText = await reader.value
-            process.waitUntilExit()
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                exited.notify(queue: .global()) { done.resume() }
+            }
             if cancellation?.cancelled == true && process.terminationReason == .uncaughtSignal {
                 return Reply(ok: false, message: tr("已取消操作", "Operation cancelled"), cancelled: true)
             }

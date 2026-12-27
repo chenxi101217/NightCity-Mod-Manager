@@ -9,6 +9,7 @@ This local preview keeps RC.6 preferences and the existing model cache. It has n
 - Guide first-time users through language, appearance, edition, directory checks and mod sources. Reopen the guide from Help & Feedback.
 - Show five Mac framework checks with file ownership, architecture, permissions and pinned download targets in Status & Health.
 - Save imported ZIP paths per edition and offer to locate missing files. Restore localized verification warnings for newly exported ZIPs by content, including after a rename.
+- Handle backend completion asynchronously to prevent a preview from hanging after export.
 - Use the detected game path for AI port eligibility and the subsequent request. Existing AI consent and supported plugin limits still apply.
 - Resume interrupted downloads across launches and check hashes before promoting downloads to the cache. Keep verified cached files when an offline copy fails validation.
 - Check all affected backups and file versions before bulk rollback, including overlapping installations. Report unreadable journals in History and block new installs and bulk rollback until repaired.
