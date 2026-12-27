@@ -2,29 +2,29 @@
 
 Manage **Cyberpunk 2077** mods on Apple Silicon Macs. Preview file changes, install dependencies, roll back recorded changes and convert supported Windows mod packages for the native Steam edition. CrossOver users can manage the Windows edition in an existing bottle.
 
-[**Download for Apple Silicon**](https://github.com/chenxi101217/NightCity-Mod-Manager/releases/download/v3.0.0-rc.6/NightCity-Mod-Manager-3.0.0-rc.6-arm64.zip) · [Release notes and checksums](https://github.com/chenxi101217/NightCity-Mod-Manager/releases/tag/v3.0.0-rc.6) · [简体中文](README.zh-CN.md) · [Changelog](CHANGELOG.md)
+[**Public RC.6 downloads and checksums**](https://github.com/chenxi101217/NightCity-Mod-Manager/releases/tag/v3.0.0-rc.6) · [简体中文](README.zh-CN.md) · [Changelog](CHANGELOG.md)
 
-> **3.0.0-rc.6 · Build 54 · Public prerelease · macOS 26 or later**
+> **3.0.0-rc.7 · Build 55 · Local preview · macOS 26 or later**
 >
-> This prerelease may have bugs. Compatibility depends on the game build and mod. If you use RC.3, see the [previous guide](https://github.com/chenxi101217/NightCity-Mod-Manager/blob/v3.0.0-rc.3/README.md).
+> RC.7 is a local preview. Use the included app or the matching RC.7 archive. Features may be incomplete. Compatibility depends on the game build and mod.
 
-![Mac Ports & AI with four tasks and Convert Mod ZIP selected](docs/preview-en.png)
+![RC.6 · Mac Ports & AI with four tasks and Convert Mod ZIP selected](docs/preview-en.png)
 
 ## First install
 
-Before opening the download, compare the result of `shasum -a 256 NightCity-Mod-Manager-3.0.0-rc.6-arm64.zip` with the matching entry in `SHA256SUMS` before extracting it. Open **Night City Mod Manager Preview.app**. This build is ad hoc signed and has no Apple notarization. The window title is **Night City Mod Manager**.
+Compare the result of `shasum -a 256 NightCity-Mod-Manager-3.0.0-rc.7-arm64.zip` with the matching entry in `SHA256SUMS` before extracting it. Open **Night City Mod Manager Preview.app**. This build is ad hoc signed and has no Apple notarization. The window title is **Night City Mod Manager**.
 
-1. **Choose the game.** Quit the game. Select the interface language in the header, then open **Settings → Game Edition & Directory** (⌘,). Choose **Steam for Mac** or **CrossOver**. Check the detected path or click **Choose game folder…**. For a fresh installation, follow the [clean setup instructions](#set-up-a-clean-game) first.
-2. **Add ZIPs.** Drag ZIPs into **Mod Library** or click **Add ZIPs…** (⌘O). For a collection, select a source folder in **Settings → Mod Source & Additional Requirements**, place ZIPs under `mods/` and click **Rescan** (⌘R).
+1. **Setup guide**. Quit the game. Select the language, appearance and game edition. Detect or choose the game folder, review prerequisites and select a separate source folder. The guide installs nothing. Skip it at any time and reopen it from **Help & Feedback → Open setup guide**. See [clean setup](#set-up-a-clean-game) for a fresh installation.
+2. **Add ZIPs.** Drag ZIPs into **Mod Library** or click **Add ZIPs…** (⌘O). For a collection, select a source folder in **Settings → Mod Source & Additional Requirements**, place ZIPs under `mods/` and click **Rescan** (⌘R). The app remembers imported ZIPs separately for each edition. Use **Locate…** after moving a file. Removing a row keeps the original ZIP.
 3. **Review changes.** Select mods and click **Preview install** (⇧⌘P). **Install Preview** is below the package list in **Mod Library**. Check dependencies, order, conflicts and replacements. **Replacements only** filters the display. Installation applies the entire plan. Resolve conflicts and preview again after changing inputs.
 4. **Install and launch.** With the game closed, click **Install…** and confirm. Sign in to Steam before using **Launch game** for the Steam edition.
-5. **Undo changes.** Open **History → Show files** to inspect paths. Use **Roll back…** on a record or **Roll back all…** to work backwards. Use **Recover…** for interrupted transactions. If a file changed after installation, review it before retrying. Keep the game directory’s `.cp2077-mod-installer/` backups.
+5. **Undo changes.** Open **History → Show files** to inspect paths. Use **Roll back…** on a record or **Roll back all…** to work backwards. Use **Recover…** for interrupted transactions. If a file changed after installation, review it before retrying. Keep the game directory’s `.cp2077-mod-installer/` backups. Bulk rollback checks the entire chain of backups and changes before starting. Keep damaged records and restore their original journals from backup.
 
 ## Set up a clean game
 
-**Steam for Mac** — The built-in setup targets the supported Steam Mac 2.5.0 executable UUID. Even archive-only mods need ArchiveXL with this loader. Go to **Settings → Game Edition & Directory → Set up Mac frameworks**. This operation modifies the game. It checks the executable and both ZIP hashes, backs up existing files, prepares and re-signs the executable and installs redscript and RED4ext with ArchiveXL, TweakXL and Codeware. If prompted, review the paths before choosing **Adopt and replace**. Roll back dependent mods before undoing framework setup.
+**Steam for Mac** — The built-in setup targets the supported Steam Mac 2.5.0 executable UUID. Even archive-only mods need ArchiveXL with this loader. Go to **Status & Health → Mac frameworks → Set up Mac frameworks**. This operation modifies the game. It checks the executable and both ZIP hashes, backs up existing files, prepares and re-signs the executable and installs redscript and RED4ext with ArchiveXL, TweakXL and Codeware. If prompted, review the paths before choosing **Adopt and replace**. Roll back dependent mods before undoing framework setup.
 
-In mainland China, online setup requires access to GitHub and GitHub Releases asset downloads. If a download fails, place both original ZIPs below in `native-setup/` inside the selected source folder, then use the same setup button. Leave the filenames unchanged.
+In mainland China, online setup requires access to GitHub and GitHub Releases asset downloads. If a download fails, place both original ZIPs below in `native-setup/` inside the selected source folder, then use the same setup button. Leave the filenames unchanged. With a writable cache, retrying after a restart can resume interrupted downloads. The app verifies each complete file before use.
 
 - [redscript-v0.5.32-macos.zip](https://github.com/jac3km4/redscript/releases/tag/v0.5.32)
 - [RED4ext-macOS-arm64-0.3.0.zip](https://github.com/codeman101/RED4ext-macos/releases/tag/v0.3.0)
@@ -45,6 +45,8 @@ Open **Mac Ports & AI** (⌘3). For native exports, select **Steam for Mac** in 
 The public kit includes the SDK and the NightCityCheck example. Third-party gameplay ports must be supplied separately. For a missing plugin, try **Retry with Mac ZIP…** with the author’s matching release. Review external source projects before allowing CMake to run. Open **More tools and export settings** to change the output folder, choose a kit or import a port. Incomplete exports are development material and cannot be installed.
 
 **Experimental AI porting** can be offered for a full ZIP with one to four unmatched RED4ext plugins and parseable REDscript native declarations. A bare DLL cannot use this option. External providers require confirmation and can receive scripts, source and compiler feedback. The offline model has a narrower scope. The Input Loader 0.2.3 XML export has host and recorded Windows comparisons, with two known differences in 18 scenarios. In-game behavior remains unverified. A successful build alone cannot establish gameplay compatibility.
+
+The app stores the verification scope of new exports locally by ZIP content. Renaming a file preserves the warning. Older or external packages may have no record. A missing warning does not establish compatibility.
 
 [Porting guide](docs/PORTING.md) · [Offline models](docs/LOCAL_AI.md) · [Behavior evaluation](evaluation/README.md) · [Data disclosure](licenses/NOTICE.md)
 

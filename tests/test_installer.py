@@ -69,6 +69,23 @@ class InstallerTest(unittest.TestCase):
             self.assertEqual(self.first.read_bytes(), b"RDARold")
             self.assertFalse(self.second.exists())
 
+    def test_port_warning_tracks_content_across_processes_and_renames(self):
+        with patch.dict(os.environ, {"HOME": str(self.source.parent)}):
+            result = self.call("mod-export", profile="native", zip=str(self.pack),
+                               output=str(self.source / "out"))
+            self.assertTrue(result["ok"], result.get("message"))
+            renamed = Path(result["path"]).rename(self.source / "moved.zip")
+            def row(lang):
+                reply = self.call("scan", lang, profile="native", files=[str(renamed)])
+                return next(p for p in reply["packages"] if p["path"] == str(renamed))
+            self.assertIn("experimental", row("en")["portWarning"].lower())
+            self.assertIn("实验性", row("zh")["portWarning"])
+            original = renamed.read_bytes()
+            renamed.write_bytes(original[:-1] + bytes([original[-1] ^ 1]))
+            self.assertIsNone(row("en")["portWarning"])
+            renamed.unlink()
+            self.assertTrue(row("en")["missingImport"])
+
     def test_changed_destination_same_length_invalidates_preview(self):
         plan = self.call("plan")["changes"]
         self.first.write_bytes(b"RDARxyz")
@@ -142,6 +159,22 @@ class InstallerTest(unittest.TestCase):
         self.assertEqual(self.first.read_bytes(), b"RDARold")
         self.assertFalse(self.second.exists())
 
+    def test_reset_preflights_older_backups_and_overlapping_writes(self):
+        first = self.call("install", expected=self.call("plan")["changes"], replace=True)["history"][0]
+        with ZipFile(self.pack, "w") as archive:
+            archive.writestr("archive/pc/mod/lights.archive", b"RDARthird")
+        self.assertTrue(self.call("install", expected=self.call("plan")["changes"], replace=True)["ok"])
+        backup = self.game / mods.STATE / first["id"] / "backup" / self.first.relative_to(self.game)
+        backup.write_bytes(b"unexpected")
+        before = self.call("history")["history"]
+        self.assertFalse(self.call("reset")["ok"])
+        self.assertEqual(self.first.read_bytes(), b"RDARthird")
+        self.assertEqual(self.call("history")["history"], before)
+        backup.write_bytes(b"RDARold")
+        self.assertTrue(self.call("reset")["ok"])
+        self.assertEqual(self.first.read_bytes(), b"RDARold")
+        self.assertFalse(self.second.exists())
+
     def test_legacy_pending_journal_and_invalid_record(self):
         record = self.call("install", expected=self.call("plan")["changes"], replace=True)["history"][0]
         state = self.game / mods.STATE
@@ -150,7 +183,10 @@ class InstallerTest(unittest.TestCase):
         other = state / ("f" * 32)
         other.mkdir()
         mods.write_json(other / "journal.json", {"status": "installed", "files": [None]})
-        old = self.call("history")["history"]
+        report = self.call("history")
+        self.assertEqual(report["damagedRecords"], [other.name])
+        self.assertFalse(self.call("reset")["ok"])
+        old = report["history"]
         self.assertEqual(len(old), 1)
         self.assertEqual(old[0]["sources"], [])
         self.assertTrue(self.call("rollback", transaction=record["id"])["ok"])

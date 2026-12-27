@@ -842,7 +842,7 @@ class AutoPortSwiftStaticTest(unittest.TestCase):
         compact_ready = re.sub(r"\s+", " ", self.ready)
         for token in ("!onDevice", "customEndpointReady", "!aiModel.isEmpty",
                       'aiProvider != "DeepSeek" || !aiKey.isEmpty',
-                      '!(game ?? "").isEmpty'):
+                      '!(doctor?.path ?? game ?? "").isEmpty'):
             self.assertIn(token, compact_ready)
         self.assertIn("guard busy == nil, !onDevice, customEndpointReady else { return }", self.request_ai)
         self.assertNotIn("aiKey", self.request_ai)

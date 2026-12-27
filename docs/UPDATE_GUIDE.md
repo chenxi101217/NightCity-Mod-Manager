@@ -1,7 +1,7 @@
 # After a game update
 
 1. Open **Status & Health**. Click **Check game**, then **Refresh update report**. Compare the current UUID and RED4ext address database.
-2. Quit the game. For a supported native installation, open **Settings → Game Edition & Directory → Reconfigure Mac frameworks (after a game update)**. The button reads **Set up Mac frameworks** on a fresh installation. On CrossOver, update Windows frameworks inside the bottle.
+2. Quit the game. For a supported native installation, open **Status & Health → Mac frameworks → Reconfigure Mac frameworks**. The button reads **Set up Mac frameworks** on a fresh installation. On CrossOver, update Windows frameworks inside the bottle.
 3. Review **History**. Roll back obsolete installations and keep the backups until the new setup works.
 4. Add compatible ZIPs, preview replacements and launch from the manager.
 

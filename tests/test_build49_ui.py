@@ -37,7 +37,7 @@ class AutoPortUIGuardrailTest(unittest.TestCase):
         ready = block_after(self.source, "var autoPortReady: Bool")
         for token in ("!onDevice", "customEndpointReady", "!aiModel.isEmpty",
                       'aiProvider != "DeepSeek" || !aiKey.isEmpty',
-                      '!(game ?? "").isEmpty'):
+                      '!(doctor?.path ?? game ?? "").isEmpty'):
             self.assertIn(token, ready)
 
     def test_explicit_consent_covers_auto_port(self):

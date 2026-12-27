@@ -21,7 +21,7 @@ private func reportLineNeedsAttention(_ line: String) -> Bool {
 
 private var releaseVersionString: String {
     Bundle.main.object(forInfoDictionaryKey: "NightCityReleaseVersion") as? String
-        ?? Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "3.0.0-rc.6"
+        ?? Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "3.0.0-rc.7"
 }
 
 private var buildNumberString: String {
@@ -287,6 +287,8 @@ struct Package: Decodable, Identifiable {
     let errors, needs: [String]
     let framework: String?
     let state: String?
+    var portWarning: String? = nil
+    var missingImport: Bool? = nil
     var id: String { path }
     var isFramework: Bool { group == "framework" }
 }
@@ -298,7 +300,25 @@ struct Change: Codable, Identifiable {
     var id: String { path }
 }
 
+struct FrameworkCheck: Decodable, Identifiable {
+    let name, origin: String
+    let issue, target: String?
+    var id: String { name }
+    var attention: Bool { issue != nil || origin == "changed" || origin == "missing" }
+    var originTitle: String {
+        switch origin {
+        case "missing": tr("缺少文件", "Missing")
+        case "managed": tr("管理器已记录", "Managed")
+        case "mixed": tr("部分已记录", "Partly managed")
+        case "changed": tr("与安装记录不符", "Files changed")
+        default: tr("外部安装", "External")
+        }
+    }
+}
+
 struct FrameworkState: Decodable {
+    var checks: [FrameworkCheck]? = nil
+    var needsAttention: Bool { !missing.isEmpty || checks?.contains(where: \.attention) == true }
     let installed: [String]
     let missing: [String]
     let tracked: Bool
@@ -422,6 +442,7 @@ struct Reply: Decodable {
     var changes: [Change]? = nil
     var details: [String]? = nil
     var history: [Record]? = nil
+    var damagedRecords: [String]? = nil
     var report: Report? = nil
     var status: [String]? = nil
     var warnings: [String]? = nil
@@ -655,8 +676,16 @@ final class Model: ObservableObject {
     @Published var required: Set<String> = [] {
         didSet { if required != oldValue { invalidatePreview() } }
     }
+    @Published var guideStep = 0
+    @Published var showGuide = !UserDefaults.standard.bool(forKey: "welcome-completed")
+    @Published private(set) var damagedRecords: [String] = []
     @Published var imported: [String] = [] {
-        didSet { if imported != oldValue { invalidatePreview() } }
+        didSet {
+            if imported != oldValue {
+                UserDefaults.standard.set(imported, forKey: "imported-\(profile.rawValue)")
+                invalidatePreview()
+            }
+        }
     }
     @Published var doctor: Reply? = nil
     @Published private(set) var preview: Reply? = nil
@@ -798,7 +827,7 @@ final class Model: ObservableObject {
     var autoPortReady: Bool {
         profile == .native && !onDevice && customEndpointReady && !aiModel.isEmpty &&
             (aiProvider != "DeepSeek" || !aiKey.isEmpty) &&
-            !(game ?? "").isEmpty
+            !(doctor?.path ?? game ?? "").isEmpty
     }
 
     func redact(_ text: String) -> String {
@@ -1030,6 +1059,9 @@ final class Model: ObservableObject {
     private func adoptExport(_ path: String) async {
         let result = dllReply
         exportWarnings[path] = result?.warnings
+        // Only the immediate preview needs these details. Later previews reload
+        // localized warnings from a content-bound receipt in the backend.
+        defer { exportWarnings[path] = nil }
         if !imported.contains(path) { imported.append(path) }
         section = .library
         feedback = result
@@ -1287,6 +1319,7 @@ final class Model: ObservableObject {
         appearance = AppAppearance(rawValue: store.string(forKey: "app-appearance") ?? "") ?? .system
         let savedProfile = Profile(rawValue: store.string(forKey: "profile") ?? "") ?? .crossover
         profile = savedProfile
+        imported = store.stringArray(forKey: "imported-\(savedProfile.rawValue)") ?? []
         game = store.string(forKey: "game-\(savedProfile.rawValue)")
         source = store.string(forKey: "source")
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents/CyberpunkMods").path
@@ -1312,7 +1345,7 @@ final class Model: ObservableObject {
                        files: packages.filter { selected.contains($0.path) && $0.errors.isEmpty }.map(\.path),
                        required: required.sorted())
     }
-    var canModifyGame: Bool { busy == nil && historyKnown && !needsRecovery }
+    var canModifyGame: Bool { busy == nil && historyKnown && !needsRecovery && damagedRecords.isEmpty }
     var canPrepare: Bool {
         canModifyGame && !selected.isEmpty && Set(currentContext.files) == selected
     }
@@ -1401,6 +1434,7 @@ final class Model: ObservableObject {
             maintenanceReply = nil
             let history = reply.ok ? reply : await Backend.call(self.request("history"))
             if history.ok, let entries = history.history {
+                damagedRecords = history.damagedRecords ?? []
                 records = entries
                 frameworkState = history.frameworks
                 historyKnown = true
@@ -1461,7 +1495,17 @@ final class Model: ObservableObject {
                 }
             }
         }
-        await checkGame(preserveUI: true)
+        if !showGuide { await checkGame(preserveUI: true) }
+    }
+
+    func finishGuide(openStatus: Bool) {
+        guard busy == nil else { return }
+        UserDefaults.standard.set(true, forKey: "welcome-completed")
+        showGuide = false
+        if openStatus { section = .status }
+        if needsRecovery { showRecovery() }
+        if !damagedRecords.isEmpty { section = .history }
+        if doctor == nil { Task { await checkGame(preserveUI: true) } }
     }
 
     func refreshForLanguage() async {
@@ -1509,6 +1553,7 @@ final class Model: ObservableObject {
         clearCatalog()
         doctor = nil
         historyKnown = false
+        damagedRecords = []
         records = []
         historySearch = ""
         historyFilter = "all"
@@ -1529,6 +1574,7 @@ final class Model: ObservableObject {
         clearAI()
         if value != .native { aiProvider = Self.localProvider; aiKey = ""; aiReview = "" }
         profile = value
+        imported = UserDefaults.standard.stringArray(forKey: "imported-\(value.rawValue)") ?? []
         game = UserDefaults.standard.string(forKey: "game-\(value.rawValue)")
         required.removeAll()
         await checkGame()
@@ -1549,6 +1595,10 @@ final class Model: ObservableObject {
         busy = nil
         // A completed check may report ok=false for missing Mac frameworks. Its history is still valid.
         guard !answer.isCancelled, let history = answer.history, let root = answer.path, !root.isEmpty else {
+            clearGameState()
+            if !answer.isCancelled && !imported.isEmpty {
+                await scan(switchToPreview: false, keepFeedback: true)
+            }
             feedback = answer.ok ? Reply(ok: false, message: tr("无法核对安装记录，请重新检查游戏。",
                                                                    "Could not verify installation history. Check the game again.")) : answer
             return
@@ -1557,6 +1607,7 @@ final class Model: ObservableObject {
         if !preserveUI || !answer.ok { feedback = answer }
         doctor = answer
         historyKnown = true
+        damagedRecords = answer.damagedRecords ?? []
         records = history
         maintenanceReply = nil
         if needsRecovery { showRecovery() }
@@ -1574,6 +1625,7 @@ final class Model: ObservableObject {
         frameworkState = answer.frameworks
         if let lines = answer.status { doctor?.status = lines }
         if let report = answer.report { doctor?.report = report }
+        damagedRecords = answer.damagedRecords ?? []
         records = history
         invalidatePreview()
     }
@@ -1719,6 +1771,20 @@ final class Model: ObservableObject {
         await scan()
     }
 
+    func locateImported(_ path: String) {
+        guard busy == nil, imported.contains(path) else { return }
+        let picker = NSOpenPanel()
+        picker.allowedContentTypes = [.zip]
+        picker.message = tr("重新选择移动后的 ZIP。", "Locate the ZIP in its new folder.")
+        guard picker.runModal() == .OK, let replacement = picker.url?.path else { return }
+        var paths = imported.filter { $0 != path }
+        if !paths.contains(replacement) { paths.append(replacement) }
+        selected.remove(path)
+        packages.removeAll { $0.path == path }
+        imported = paths
+        Task { await scan() }
+    }
+
     func prepare() async {
         guard canPrepare else { return }
         let context = currentContext
@@ -1785,7 +1851,7 @@ final class Model: ObservableObject {
         let picker = NSOpenPanel()
         picker.canChooseDirectories = true
         picker.canChooseFiles = false
-        picker.canCreateDirectories = false
+        picker.canCreateDirectories = !forGame
         picker.prompt = tr("选择", "Choose")
         picker.message = forGame
             ? tr("请选择游戏根目录。", "Select the game root directory.")
@@ -2041,6 +2107,13 @@ struct InstallerView: View {
                 if !model.historyKnown && model.busy == nil {
                     Label(unknownHistoryText, systemImage: "exclamationmark.triangle")
                         .font(.subheadline).foregroundStyle(.orange).padding(.vertical, 8)
+                } else if !model.damagedRecords.isEmpty {
+                    HStack {
+                        Label(tr("有安装记录无法读取。安装和全部回退已暂停。", "Unreadable records. Installation and bulk rollback are paused."),
+                              systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                        Spacer()
+                        Button(tr("查看记录", "Review history")) { model.section = .history }
+                    }.padding(.horizontal, 22).padding(.vertical, 9)
                 } else if model.needsRecovery {
                     HStack {
                         Label(tr("上次操作中断。请先核对安装记录并回退，避免覆盖文件。",
@@ -2082,6 +2155,9 @@ struct InstallerView: View {
         } message: {
             Text(tr("约 876 MB。先连接 Hugging Face，失败时尝试 ModelScope。只下载固定版本的模型和分词器，不发送项目文件。",
                     "About 876 MB from Hugging Face with ModelScope as a fallback. Only pinned model and tokenizer files are downloaded. No project files are sent."))
+        }
+        .sheet(isPresented: $model.showGuide) {
+            WelcomeGuide(model: model).interactiveDismissDisabled()
         }
         .sheet(isPresented: $model.showError) { errorPanel }
         .alert(tr("安装所选 Mod？", "Install the selected mods?"), isPresented: $model.confirmInstall) {
@@ -2722,6 +2798,53 @@ struct InstallerView: View {
 
     // MARK: - 4. Status & Health Page
 
+    @ViewBuilder private var frameworkManager: some View {
+        if model.profile == .native, let checks = model.frameworkState?.checks {
+            card {
+                HStack {
+                    Label(tr("Mac 前置管理", "Mac frameworks"), systemImage: "shippingbox")
+                        .font(.headline).accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    Button(model.setupIsReconfigure
+                           ? tr("重新配置 Mac 前置", "Reconfigure Mac frameworks")
+                           : tr("配置 Mac 前置", "Set up Mac frameworks")) { model.confirmSetup = true }
+                        .buttonStyle(.borderedProminent).tint(prominentAccent)
+                        .disabled(!model.canModifyGame)
+                }
+                ForEach(checks) { check in
+                    Divider()
+                    HStack {
+                        Label(frameworkName(check.name), systemImage: check.attention ? "exclamationmark.circle" : "checkmark.circle")
+                            .fontWeight(.semibold).foregroundStyle(check.attention ? Color.orange : accent)
+                        if let pin = check.target {
+                            Text(tr("内置目标 \(pin)", "Pinned \(pin)")).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Text(check.originTitle).foregroundStyle(.secondary)
+                    }
+                    if let issue = check.issue, check.origin != "missing" {
+                        Text(display(issue)).font(.caption).foregroundStyle(.orange)
+                            .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Divider()
+                Text(tr("检查文件、架构和执行权限。内置目标是下载版本。安装前请确认下方游戏兼容性。离线包可放在来源目录的 native-setup 中。",
+                        "Checks files, architecture and permissions. Pinned versions are download targets. Review game compatibility below. Offline ZIPs go in native-setup inside the source folder."))
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Button(tr("选择来源目录…", "Choose source folder…")) { model.selectFolder(forGame: false) }
+                        .disabled(model.busy != nil)
+                    Button(tr("查看前置安装记录", "Framework history")) {
+                        model.historyFilter = "all"
+                        model.historySearch = tr("Mac 前置", "Mac frameworks")
+                        model.section = .history
+                    }
+                    .disabled(!model.records.contains { $0.kind == "frameworks" })
+                }
+            }
+        }
+    }
+
     private var statusPage: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
@@ -2752,6 +2875,8 @@ struct InstallerView: View {
                         }
                     }
                 }
+
+                frameworkManager
 
                 card {
                     Label(tr("游戏与前置检查", "Game & Framework Check"), systemImage: "stethoscope")
@@ -2892,6 +3017,8 @@ struct InstallerView: View {
                     Label(tr("三步使用说明", "Three-Step Quick Start"), systemImage: "list.number")
                         .font(.headline)
                         .accessibilityAddTraits(.isHeader)
+                    Button(tr("重新打开首次引导", "Open setup guide")) { model.guideStep = 0; model.showGuide = true }
+                        .disabled(model.busy != nil)
                     stepRow(
                         number: "1",
                         title: tr("核对游戏与前置环境", "Check Game & Frameworks"),
@@ -3352,7 +3479,13 @@ struct InstallerView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(display(package.title)).font(.system(size: 13, weight: .semibold))
                         .lineLimit(1).truncationMode(.middle)
-                    Text(display(packageCaption(package))).font(.caption)
+                    if let note = package.portWarning {
+                        Text(note).font(.caption).foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Text(package.missingImport == true
+                         ? tr("找不到导入的 ZIP，请重新定位或从列表移除。", "Imported ZIP not found. Locate it or remove it from the list.")
+                         : display(packageCaption(package))).font(.caption)
                         .foregroundStyle(package.errors.isEmpty ? Color.secondary : Color.orange)
                         .lineLimit(2)
                 }
@@ -3361,6 +3494,10 @@ struct InstallerView: View {
             .toggleStyle(.checkbox)
             .disabled(!package.errors.isEmpty)
             .help(display(package.path))
+            if package.missingImport == true {
+                Button(tr("重新定位…", "Locate…")) { model.locateImported(package.path) }
+                    .disabled(model.busy != nil)
+            }
             let badge = stateBadge(package.state)
             if !badge.label.isEmpty {
                 Label(badge.label, systemImage: badge.icon)
@@ -3431,20 +3568,6 @@ struct InstallerView: View {
             }
             ForEach(Array((result.details ?? []).enumerated()), id: \.offset) { _, line in
                 Text(display(line)).font(.subheadline).foregroundStyle(.secondary).textSelection(.enabled)
-            }
-            if model.profile == .native {
-                if let state = model.frameworkState, !state.missing.isEmpty {
-                    Label(tr("缺少 Mac 前置：\(state.missing.map(frameworkName).joined(separator: listSeparator()))",
-                             "Missing Mac frameworks: \(state.missing.map(frameworkName).joined(separator: ", "))"),
-                          systemImage: "exclamationmark.triangle")
-                        .font(.subheadline).foregroundStyle(Color.orange)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Button(model.setupIsReconfigure
-                       ? tr("重新配置 Mac 前置", "Reconfigure Mac frameworks")
-                       : tr("配置 Mac 前置", "Set up Mac frameworks")) { model.confirmSetup = true }
-                    .buttonStyle(.borderedProminent).tint(prominentAccent)
-                    .disabled(!model.canModifyGame)
             }
         } else {
             emptyResult(tr("选择「检查游戏」，核对游戏版本和前置文件。", "Check the game to inspect its version and framework files."), icon: "stethoscope")
@@ -4342,6 +4465,9 @@ struct InstallerView: View {
                       systemImage: "exclamationmark.triangle")
                     .font(.subheadline).foregroundStyle(Color.orange)
                     .fixedSize(horizontal: false, vertical: true)
+            } else if state.needsAttention {
+                Label(tr("前置检查有异常，请到「状态检查」查看。", "Some framework checks need attention. Open Status & Health."),
+                      systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
             } else if !state.installed.isEmpty && !state.tracked {
                 Label(tr("Mac 前置已经安装，但不是在当前管理器里配置的，所以下方安装记录中没有这一项。",
                          "The Mac frameworks are installed, but not by this manager, so there is no entry for them in the list below."),
@@ -4354,10 +4480,25 @@ struct InstallerView: View {
 
     @ViewBuilder private var historyDetails: some View {
         frameworkBanner
+        if !model.damagedRecords.isEmpty {
+            Text(tr("以下备份目录缺少有效记录。请保留目录并从备份恢复原记录，然后重新检查游戏。",
+                    "Keep these folders. Restore the original journals from backup, then check the game again."))
+                .foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+            ForEach(model.damagedRecords, id: \.self) { id in
+                Button {
+                    if let root = model.doctor?.path {
+                        let url = URL(fileURLWithPath: root).appendingPathComponent(".cp2077-mod-installer").appendingPathComponent(id)
+                        NSWorkspace.shared.activateFileViewerSelecting([url])
+                    }
+                } label: { Label(id, systemImage: "folder") }
+            }
+        }
         if !model.historyKnown {
             emptyResult(unknownHistoryText, icon: "exclamationmark.triangle")
+        } else if model.records.isEmpty && !model.damagedRecords.isEmpty {
+            EmptyView()
         } else if model.records.isEmpty {
-            if model.profile == .native, let state = model.frameworkState, state.missing.isEmpty, !state.installed.isEmpty {
+            if model.profile == .native, let state = model.frameworkState, !state.needsAttention, !state.installed.isEmpty {
                 emptyResult(tr("当前游戏目录没有 Mod 安装记录（Mac 前置已就绪）。",
                                "No mod installations recorded for this game directory (Mac frameworks are ready)."),
                             icon: "clock.arrow.circlepath")
@@ -4468,7 +4609,7 @@ struct InstallerView: View {
                 }
                 Rectangle().fill(divider).frame(height: 1)
             }
-            if !model.needsRecovery && model.historyFilter == "all" && model.historySearch.isEmpty && model.records.contains(where: { $0.status != "rolled-back" }) {
+            if model.damagedRecords.isEmpty && !model.needsRecovery && model.historyFilter == "all" && model.historySearch.isEmpty && model.records.contains(where: { $0.status != "rolled-back" }) {
                 HStack {
                     Text(tr("游戏大版本更新后，可先全部回退再安装新版 Mod。", "After a game update, you can roll back recorded installations before installing compatible versions."))
                         .font(.caption).foregroundStyle(.secondary)
@@ -4594,6 +4735,161 @@ struct InstallerView: View {
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
             }
+        }
+    }
+}
+
+private struct WelcomeGuide: View {
+    @ObservedObject var model: Model
+    @AppStorage("hide-local-paths") private var hidePaths = false
+    private var step: Int { model.guideStep }
+    private var titles: [String] {
+        [tr("欢迎使用", "Welcome"), tr("游戏目录", "Game folder"),
+         tr("检查前置", "Frameworks"), tr("Mod 来源", "Mod library")]
+    }
+    private func display(_ value: String) -> String { hidePaths ? model.redact(value) : value }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            HStack {
+                Image(nsImage: NSApplication.shared.applicationIconImage).resizable().frame(width: 44, height: 44)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(appName).font(.title2.bold())
+                    Text(tr("首次引导", "Setup guide") + "  ·  \(step + 1) / 4")
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button(tr("跳过", "Skip")) { model.finishGuide(openStatus: false) }
+                    .disabled(model.busy != nil)
+            }
+            HStack(spacing: 8) {
+                ForEach(titles.indices, id: \.self) { index in
+                    VStack(alignment: .leading, spacing: 7) {
+                        Capsule().fill(index <= step ? accent : divider).frame(height: 4)
+                        Text(titles[index]).font(.caption.weight(.semibold))
+                            .foregroundStyle(index == step ? accent : .secondary)
+                    }
+                }
+            }
+            VStack(alignment: .leading, spacing: 14) {
+                switch step {
+                case 0: preferences
+                case 1: gameFolder
+                case 2: dependencies
+                default: sourceFolder
+                }
+            }
+            .disabled(model.busy != nil)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .padding(20).background(panel, in: RoundedRectangle(cornerRadius: 14))
+            HStack {
+                if let busy = model.busy {
+                    ProgressView().controlSize(.small)
+                    Text(busy).font(.caption)
+                } else if step > 0 {
+                    Button(tr("上一步", "Back")) { model.guideStep -= 1 }
+                }
+                Spacer()
+                Button(step == 3 ? tr("完成，查看状态", "Finish and review status") : tr("下一步", "Continue")) {
+                    if step == 3 { model.finishGuide(openStatus: true) }
+                    else {
+                        if step == 1 && model.doctor == nil { Task { await model.checkGame() } }
+                        model.guideStep += 1
+                    }
+                }
+                .keyboardShortcut(.defaultAction)
+                .buttonStyle(.borderedProminent).tint(prominentAccent)
+                .disabled(model.busy != nil)
+            }
+        }
+        .padding(26).frame(width: 592, height: 462)
+        .background(windowBackground)
+    }
+
+    private var preferences: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(tr("先选择语言与外观", "Choose a language and appearance")).font(.title3.bold())
+            Picker("Language / 语言", selection: Binding(get: { model.language }, set: { value in
+                model.language = value
+                if model.doctor != nil { Task { await model.refreshForLanguage() } }
+            })) {
+                Text("English").tag("en")
+                Text("简体中文").tag("zh")
+            }.pickerStyle(.segmented)
+            Picker(tr("外观", "Appearance"), selection: $model.appearance) {
+                ForEach(AppAppearance.allCases) { item in Text(item.title).tag(item) }
+            }.pickerStyle(.segmented)
+            Text(tr("引导只检查文件，配置前置和安装 Mod 都需要另行确认。以后可以从「帮助与反馈」重新打开。",
+                    "The guide only checks files. Framework setup and mod installation each require confirmation. Reopen this guide from Help & Feedback."))
+                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var gameFolder: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(tr("选择你使用的游戏版本", "Choose your game edition")).font(.title3.bold())
+            Picker(tr("版本", "Edition"), selection: Binding(get: { model.profile }, set: { value in
+                Task { await model.setProfile(value) }
+            })) {
+                ForEach(Profile.allCases) { mode in Text(mode.title).tag(mode) }
+            }.pickerStyle(.segmented).labelsHidden()
+            Text(model.profile == .native
+                 ? tr("选择包含游戏 App 的 Steam 安装目录。", "Choose the Steam folder containing the game app.")
+                 : tr("选择 CrossOver 容器里包含 bin 和 archive 的目录。", "Choose the folder containing bin and archive in the CrossOver bottle."))
+            HStack {
+                Button(tr("自动检测", "Detect automatically")) { Task { await model.setGame(nil) } }
+                Button(tr("选择游戏目录…", "Choose game folder…")) { model.selectFolder(forGame: true) }
+            }
+            Text(display(model.doctor?.path ?? model.game ?? tr("下一步将自动查找目录。", "Continue to detect the folder automatically.")))
+                .foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle)
+            if model.doctor == nil, let error = model.feedback, !error.ok {
+                Text(display(error.message)).font(.caption).foregroundStyle(.orange).lineLimit(2)
+            }
+        }
+    }
+
+    @ViewBuilder private var dependencies: some View {
+        if model.busy != nil {
+            Text(tr("正在读取本机状态…", "Reading local status…")).font(.headline)
+        } else if model.doctor == nil {
+            Label(tr("还没找到游戏目录", "Game folder not found"), systemImage: "folder.badge.questionmark").font(.headline)
+            Text(display(model.feedback?.message ?? tr("上一步可手动选择目录。", "Go back to select the folder manually."))).lineLimit(4)
+            Text(tr("可以先设置 Mod 来源，稍后再到「设置」选择游戏目录。", "Set up your library now and choose a game folder later in Settings."))
+                .foregroundStyle(.secondary)
+        } else if model.profile == .native, let state = model.frameworkState {
+            Text(tr("Mac 前置概览", "Mac frameworks")).font(.title3.bold())
+            VStack(alignment: .leading, spacing: 5) {
+                ForEach(state.checks ?? []) { check in
+                    HStack {
+                        Label(frameworks.first { $0.0 == check.name }?.1 ?? check.name,
+                              systemImage: check.attention ? "exclamationmark.circle" : "checkmark.circle")
+                            .foregroundStyle(check.attention ? Color.orange : accent)
+                        Spacer()
+                        Text(check.originTitle).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            Text(tr("完成后到「状态检查」核对兼容性并配置前置。在线配置需要能连接 GitHub，也可准备离线 ZIP。",
+                    "Review compatibility and configure frameworks in Status & Health after the guide. Online setup needs GitHub access. Offline ZIPs are also supported."))
+                .font(.caption).fixedSize(horizontal: false, vertical: true)
+        } else {
+            Label("CrossOver", systemImage: "shippingbox").font(.title3.bold())
+            Text(tr("把 Windows 前置 ZIP 放入来源目录的 frameworks 子目录。安装预览会列出所需的依赖和文件变化。",
+                    "Put Windows framework ZIPs in the frameworks subfolder of your source folder. The install preview lists dependencies and file changes."))
+            Text(display(model.doctor?.message ?? "")).foregroundStyle(.secondary).lineLimit(3)
+        }
+    }
+
+    private var sourceFolder: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(tr("选择独立的 Mod 来源目录", "Choose a separate mod library")).font(.title3.bold())
+            Text(display(model.source)).foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle)
+            Button(tr("选择或新建来源目录…", "Choose or create a source folder…")) { model.selectFolder(forGame: false) }
+            Text(model.profile == .native
+                 ? tr("普通 ZIP 放在 mods 子目录，离线前置放在 native-setup。也可以直接在文件库添加 ZIP。", "Use mods for mod ZIPs and native-setup for offline frameworks. You can also add a ZIP directly in the library.")
+                 : tr("普通 ZIP 放在 mods 子目录，Windows 前置放在 frameworks。也可以直接在文件库添加 ZIP。", "Use mods for mod ZIPs and frameworks for Windows prerequisites. You can also add a ZIP directly in the library."))
+            Text(tr("导入列表按游戏模式保存在本机。不会移动原文件。", "Import lists are saved locally per edition. Original files stay in place."))
+                .font(.caption).foregroundStyle(.secondary)
         }
     }
 }

@@ -37,6 +37,34 @@ class DownloadReleaseTest(unittest.TestCase):
             self.assertEqual(target.read_bytes(), b"payload")
             self.assertFalse(part.exists())
 
+    def test_interrupted_download_survives_a_new_setup_directory(self):
+        with tempfile.TemporaryDirectory() as temp:
+            cache = Path(temp) / "cache"
+            cache.mkdir()
+            checksum = hashlib.sha256(b"payload").hexdigest()
+            url = "https://example.invalid/framework.zip"
+            def interrupted(args, **kwargs):
+                part = Path(args[args.index("--output") + 1])
+                part.write_bytes(b"pay")
+                return subprocess.CompletedProcess(args, 18, "", "interrupted")
+            def resumed(args, **kwargs):
+                part = Path(args[args.index("--output") + 1])
+                self.assertIn("--continue-at", args)
+                self.assertEqual(part.read_bytes(), b"pay")
+                with part.open("ab") as out:
+                    out.write(b"load")
+                return subprocess.CompletedProcess(args, 0, "", "")
+            with tempfile.TemporaryDirectory() as first, patch.object(mods.subprocess, "run", interrupted):
+                with self.assertRaises(mods.ModError):
+                    mods.fetch_framework(url, Path(first) / "framework.zip", checksum, cache)
+            self.assertFalse((cache / "framework.zip").exists())
+            with tempfile.TemporaryDirectory() as second, patch.object(mods.subprocess, "run", resumed):
+                dest = Path(second) / "framework.zip"
+                mods.fetch_framework(url, dest, checksum, cache)
+                self.assertEqual(dest.read_bytes(), b"payload")
+                self.assertEqual(sha(cache / dest.name), checksum)
+                self.assertFalse(list(cache.glob("*.part")))
+
     def test_failure_returns_false(self):
         with tempfile.TemporaryDirectory() as temp:
             target = Path(temp) / "pkg.zip"
@@ -115,6 +143,15 @@ class SetupCacheTest(unittest.TestCase):
         lines = self.run_setup(download=forbid_download)
         self.assertTrue(any("缓存" in line for line in lines), lines)
 
+    def test_bad_offline_copy_preserves_verified_cache(self):
+        self.run_setup()
+        offline = self.source / "native-setup"
+        offline.mkdir(parents=True, exist_ok=True)
+        (offline / "redscript.zip").write_bytes(b"bad copy")
+        with self.assertRaises(mods.ModError):
+            self.run_setup()
+        self.assertEqual(sha(mods.setup_cache_dir() / "redscript.zip"), sha(self.zips["redscript.zip"]))
+
     def test_offline_folder_preferred(self):
         offline = self.source / "native-setup"
         offline.mkdir()
@@ -168,6 +205,11 @@ class FrameworkStateTest(unittest.TestCase):
                       {"path": "launch_red4ext.sh", "old": None, "new": "abc"}]}), encoding="utf-8")
         state = self.bridge.framework_state(self.game, "native")
         self.assertTrue(state["tracked"])
+        checks = {item["name"]: item for item in state["checks"]}
+        self.assertEqual(checks["red4ext"]["origin"], "changed")
+        self.assertEqual(checks["redscript"]["origin"], "external")
+        self.assertTrue(checks["redscript"]["issue"])
+        self.assertTrue(checks["red4ext"]["target"])
 
     def test_reports_missing_frameworks(self):
         state = self.bridge.framework_state(self.game, "native")

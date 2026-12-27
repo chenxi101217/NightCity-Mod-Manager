@@ -2,29 +2,29 @@
 
 在 Apple Silicon Mac 上管理《赛博朋克 2077》Mod。安装前可查看将要写入的文件，安装后可按记录回退。支持 Steam Mac 原生版和 CrossOver 容器内的 Windows 版，也可以把部分 Windows Mod 转为原生 Mac 安装包。
 
-[**下载 Apple Silicon 版**](https://github.com/chenxi101217/NightCity-Mod-Manager/releases/download/v3.0.0-rc.6/NightCity-Mod-Manager-3.0.0-rc.6-arm64.zip) · [发布说明及校验值](https://github.com/chenxi101217/NightCity-Mod-Manager/releases/tag/v3.0.0-rc.6) · [English](README.md) · [更新记录](CHANGELOG.md)
+[**公开版 RC.6 下载与校验值**](https://github.com/chenxi101217/NightCity-Mod-Manager/releases/tag/v3.0.0-rc.6) · [English](README.md) · [更新记录](CHANGELOG.md)
 
-> **3.0.0-rc.6 · 构建 54 · 公开预发布版 · macOS 26 或更高版本**
+> **3.0.0-rc.7 · 构建 55 · 本地试用版 · macOS 26 或更高版本**
 >
-> 此版本仍在测试中，部分功能可能无法正常工作，兼容性取决于游戏版本和具体 Mod。仍在使用 RC.3 的用户请看 [旧版说明](https://github.com/chenxi101217/NightCity-Mod-Manager/blob/v3.0.0-rc.3/README.zh-CN.md)。
+> RC.7 尚未发布到 GitHub。请使用随附的 App 或同目录中的 RC.7 压缩包。此版本仍在测试中，兼容性取决于游戏版本和具体 Mod。
 
-![Mac 移植与 AI 的四种任务，当前选择转换 Mod ZIP](docs/preview-zh.png)
+![RC.6 · Mac 移植与 AI 的四种任务，当前选择转换 Mod ZIP](docs/preview-zh.png)
 
 ## 第一次安装 Mod
 
-下载后，解压前可运行 `shasum -a 256 NightCity-Mod-Manager-3.0.0-rc.6-arm64.zip`，将结果与 `SHA256SUMS` 中对应文件的值核对。解压后打开 **Night City Mod Manager Preview.app**。窗口标题为 **Night City Mod Manager**。此构建使用临时签名，未经 Apple 公证。
+解压前可运行 `shasum -a 256 NightCity-Mod-Manager-3.0.0-rc.7-arm64.zip`，将结果与 `SHA256SUMS` 中对应文件的值核对。解压后打开 **Night City Mod Manager Preview.app**。窗口标题为 **Night City Mod Manager**。此构建使用临时签名，未经 Apple 公证。
 
-1. **选择游戏**。先退出游戏。在窗口顶部切换语言，打开「设置 → 游戏版本与目录」（⌘,），选择「Steam Mac 原生版」或「CrossOver」。核对自动检测的路径，必要时点「选择游戏目录…」。还没装过前置的用户，请先按[全新游戏配置说明](#全新游戏如何配置前置)操作。
-2. **添加 ZIP**。把 ZIP 拖入「文件库」，或点「添加 ZIP…」（⌘O）。批量管理时，可在「设置 → Mod 来源与依赖补充」选择来源文件夹，把 Mod 压缩包放进其中的 `mods/`，再点「扫描来源」（⌘R）。
+1. **首次引导**。先退出游戏。选择语言、外观和游戏版本，核对自动检测的目录或手动选择，然后检查前置并指定 Mod 来源目录。可跳过引导，稍后从「帮助与反馈 → 重新打开首次引导」返回。引导不会安装任何内容。首次安装前请看[全新游戏配置说明](#全新游戏如何配置前置)。
+2. **添加 ZIP**。把 ZIP 拖入「文件库」，或点「添加 ZIP…」（⌘O）。批量管理时，可在「设置 → Mod 来源与依赖补充」选择来源文件夹，把 Mod 压缩包放进其中的 `mods/`，再点「扫描来源」（⌘R）。 手动导入的 ZIP 按游戏模式分别记忆。移动文件后点「重新定位…」，右键移除仅清除列表记录。
 3. **预览安装**。勾选 Mod，点窗口底部的「预览安装」（⇧⌘P）。在「文件库」列表下方的「安装预览」中核对缺少的前置、安装顺序、冲突和覆盖文件。「只看覆盖」仅过滤显示内容，确认安装时仍会执行整个计划。修改选择或解决冲突后，请重新预览。
 4. **安装和启动**。保持游戏关闭，点「安装…」并确认。Steam 用户请先登录 Steam，再点「启动游戏」。
-5. **查看和回退**。打开「操作记录」，点「查看文件」核对路径。可单独「回退…」或用「全部回退…」从最新记录开始撤销。遇到中断记录可选「恢复备份…」。如果文件在安装后被改过，请先核对差异。请保留游戏目录下的 `.cp2077-mod-installer/` 及其中的备份。
+5. **查看和回退**。打开「操作记录」，点「查看文件」核对路径。可单独「回退…」或用「全部回退…」从最新记录开始撤销。遇到中断记录可选「恢复备份…」。如果文件在安装后被改过，请先核对差异。请保留游戏目录下的 `.cp2077-mod-installer/` 及其中的备份。 全部回退会先核对整批备份和文件变化。若记录损坏，请保留备份并恢复原始记录。
 
 ## 全新游戏如何配置前置
 
-**Steam Mac 原生版**的内置配置针对受支持的 Steam Mac 2.5.0 游戏程序 UUID。使用这套加载器时，即使只安装 archive 资源也需要 ArchiveXL。打开「设置 → 游戏版本与目录 → 首次配置 Mac 前置」。这一步会修改游戏文件。管理器会校验游戏程序和两个前置包，备份原文件，在副本上配置并重新签名游戏程序，安装 redscript、RED4ext 和随附的 ArchiveXL、TweakXL、Codeware。若提示「接管并替换」，先核对列出的路径。要撤销前置配置，请先回退依赖它的 Mod。
+**Steam Mac 原生版**的内置配置针对受支持的 Steam Mac 2.5.0 游戏程序 UUID。使用这套加载器时，即使只安装 archive 资源也需要 ArchiveXL。打开「状态检查 → Mac 前置管理 → 配置 Mac 前置」。这一步会修改游戏文件。管理器会校验游戏程序和两个前置包，备份原文件，在副本上配置并重新签名游戏程序，安装 redscript、RED4ext 和随附的 ArchiveXL、TweakXL、Codeware。若提示「接管并替换」，先核对列出的路径。要撤销前置配置，请先回退依赖它的 Mod。
 
-**中国大陆用户**使用「首次配置 Mac 前置」在线下载时，网络需要能正常访问 GitHub 和 GitHub Releases 附件下载服务。如果能打开 GitHub 首页但下载失败，可将下面两个原始 ZIP 放到所选来源文件夹的 `native-setup/` 子目录，再点同一个配置按钮。请保留原文件名，无需解压。
+**中国大陆用户**使用「首次配置 Mac 前置」在线下载时，网络需要能正常访问 GitHub 和 GitHub Releases 附件下载服务。如果能打开 GitHub 首页但下载失败，可将下面两个原始 ZIP 放到所选来源文件夹的 `native-setup/` 子目录，再点同一个配置按钮。请保留原文件名，无需解压。 缓存可写时，重启后重试可继续下载。管理器会在使用前校验完整文件。
 
 - [redscript-v0.5.32-macos.zip](https://github.com/jac3km4/redscript/releases/tag/v0.5.32)
 - [RED4ext-macOS-arm64-0.3.0.zip](https://github.com/codeman101/RED4ext-macos/releases/tag/v0.3.0)
@@ -45,6 +45,8 @@
 公开版工具包包含 SDK 和 NightCityCheck 示例，第三方玩法插件的移植项目需另行提供。如果缺少原生插件，可点「选择配套 Mac ZIP 并重试…」，选择作者发布的对应版本。外部移植项目可能执行 CMake 脚本，信任并编译前请先审阅源码。展开「更多工具与导出设置」可修改输出位置、选择工具包或导入项目。手动导出的未完成移植材料无法安装。
 
 **实验性 AI 移植**仅在完整 ZIP 满足条件时提供，例如有 1 至 4 个未匹配的 RED4ext 插件，且能解析所需的 REDscript 原生接口声明。只有 DLL 时无法使用这一入口。选择外部模型并确认后，脚本、源码或编译反馈可能发送到所选服务。本机离线模型的适用范围更小。Input Loader 0.2.3 的 XML 移植已有宿主测试和 Windows 记录对照，18 个场景中有两项已知差异，游戏内效果仍未验证。编译成功无法保证玩法一致。
+
+本机按 ZIP 内容保存新导出包的验证范围。文件改名后提示仍可显示。旧版本导出的包和外部包可能没有记录，不能据此判断兼容性。
 
 [移植指南](docs/PORTING.md) · [离线模型](docs/LOCAL_AI.md) · [行为验证](evaluation/README.md) · [数据使用说明](licenses/NOTICE.md)
 

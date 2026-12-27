@@ -10,7 +10,7 @@ from pathlib import Path, PurePosixPath
 import re
 import subprocess
 import sys
-from tempfile import TemporaryFile
+from tempfile import TemporaryFile, TemporaryDirectory
 from zipfile import BadZipFile
 
 import cp2077_mods as installer
@@ -26,6 +26,61 @@ def has_windows_components(package):
         if suffix in installer.WINDOWS_ONLY or rel.lower().startswith("bin/x64/plugins/"):
             return True
     return False
+
+
+def receipt_path(path, create=False):
+    # A replacement at the same location must never inherit a verification claim.
+    directory = installer.setup_cache_dir().parent / "port-receipts" / str(path.stat().st_size)
+    if create:
+        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if directory.is_dir() and not directory.is_symlink() and not directory.parent.is_symlink():
+        return directory / (installer.digest(path) + ".json")
+
+
+def port_warning(path):
+    try:
+        receipt = receipt_path(path)
+        if not receipt or not receipt.is_file() or receipt.is_symlink() or receipt.stat().st_size > 512:
+            return None
+        info = json.loads(receipt.read_text(encoding="utf-8"))
+        kind = info.get("kind") if isinstance(info, dict) else None
+        if kind == "xml":
+            return tr("实验性 XML 移植。宿主通过 18/18，Windows 对照一致 16/18。未验证游戏内加载。")
+        if kind == "xml-variant":
+            return tr("实验性 XML 移植。仅验证共用 XML 行为，其余功能及游戏内加载未验证。")
+        if kind == "ai":
+            note = tr("AI 移植仅通过本地编译和加载器检查，未验证 Windows 行为或游戏内加载。")
+            if info.get("review"):
+                note += " " + tr("生成时有待复核事项，请先核对移植项目。")
+            return note
+        if kind == "static":
+            return tr("已生成实验性 Mac 包：仅完成文件布局、格式与静态匹配检查（含适用的原生编译检查），未进行 Windows 行为对照或游戏内加载验证，请自行评估后手动安装。")
+    except (OSError, ValueError, RuntimeError):
+        return tr("无法核对本地移植记录，请自行确认来源及兼容性。")
+    return None
+
+
+def save_port_receipt(request, data):
+    command = request["command"]
+    if not data.get("ok", True) or not data.get("path"):
+        return
+    if command not in ("dll-export", "mod-export", "ai-generate", "ai-build") and not (
+            command == "port" and (request.get("portAction") or request.get("action")) == "package"):
+        return
+    path = Path(data["path"])
+    if path.suffix.lower() != ".zip" or not path.is_file():
+        return
+    kind = "ai" if command.startswith("ai-") else data.get("verification", "static")
+    try:
+        receipt = receipt_path(path, create=True)
+        if receipt is None:
+            raise OSError()
+        with TemporaryDirectory(dir=receipt.parent) as tmp:
+            staged = Path(tmp) / "receipt.json"
+            staged.write_text(json.dumps({"kind": kind, "review": bool(data.get("blockers"))}), encoding="utf-8")
+            staged.replace(receipt)
+    except (OSError, RuntimeError):
+        data.setdefault("warnings", []).append(tr("无法保存移植提示。重新打开软件后，请自行核对验证范围。"))
 
 
 def catalog(source, imported, root=None, profile="crossover"):
@@ -64,7 +119,9 @@ def catalog(source, imported, root=None, profile="crossover"):
         except RECOVERABLE as error:
             errors, needs, framework, title, state = [str(error)], [], None, path.stem, "invalid"
         packages.append({"path": str(path), "title": title, "group": group, "errors": errors,
-                         "needs": needs, "framework": framework, "state": state})
+                         "needs": needs, "framework": framework, "state": state,
+                         "portWarning": port_warning(path) if path.is_file() else None,
+                         "missingImport": group == "imported" and not path.is_file()})
         installer.progress("scan", len(packages), len(entries))
     return packages
 
@@ -106,18 +163,34 @@ def framework_state(root, profile):
     """Current framework status plus whether this manager recorded the setup."""
     if profile != "native":
         return None
-    installed, missing = [], []
+    installed, missing, checks = [], [], []
+    managed = installer.managed_framework_files(root)
+    pins = installer.pinned_framework_versions()
     for name, markers in installer.MAC_MARKERS.items():
-        if all(installer.game_path(root, marker).exists() for marker in markers):
-            installed.append(name)
-        else:
-            missing.append(name)
+        paths = [installer.game_path(root, marker) for marker in markers]
+        present = all(path.is_file() for path in paths)
+        (installed if present else missing).append(name)
+        issue = None
+        origin = "external" if present else "missing"
+        try:
+            if present:
+                tracked = [(rel, path) for rel, path in zip(markers, paths) if rel in managed]
+                if any(installer.digest(path) not in managed[rel] for rel, path in tracked):
+                    origin = "changed"
+                elif tracked:
+                    origin = "managed" if len(tracked) == len(paths) else "mixed"
+            installer.mac_dependency(root, name)
+        except RECOVERABLE as error:
+            issue = str(error)
+        checks.append({"name": name, "origin": origin, "issue": issue,
+                       "target": pins.get("RED4ext-macos" if name == "red4ext" else name)})
     return {"installed": sorted(installed), "missing": sorted(missing),
-            "tracked": installer.setup_tracked(root)}
+            "tracked": bool(managed), "checks": checks}
 
 
 def with_history(root, profile):
-    return {"history": history(root), "frameworks": framework_state(root, profile)}
+    return {"history": history(root), "frameworks": framework_state(root, profile),
+            "damagedRecords": installer.damaged_journals(installer.game_path(root, installer.STATE))}
 
 
 def version_report(root, profile):
@@ -411,6 +484,10 @@ def execute(request, output):
     lines = output.getvalue().splitlines()
     order = lines[0].removeprefix(tr("安装顺序 → ")).split(" → ") if lines else []
     warnings = [line.removeprefix(tr("注意：")) for line in lines[1:] if line.startswith(tr("注意："))]
+    for filename in files:
+        warning = port_warning(Path(filename))
+        if warning and warning not in warnings:
+            warnings.append(warning)
     if command == "plan":
         changes = installer.preview_changes(root, entries)
         return {"order": order, "changes": changes,
@@ -430,6 +507,7 @@ def main():
         request = json.loads(sys.stdin.read())
         with redirect_stdout(output):
             data = execute(request, output)
+            save_port_receipt(request, data)
         result = {"ok": True, **data}
     except installer.DestinationConflict as error:
         result = {"ok": False, "message": tr("文件冲突，请取消选择冲突的包，然后重新预览。"),

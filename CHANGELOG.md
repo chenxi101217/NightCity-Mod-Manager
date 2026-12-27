@@ -2,6 +2,17 @@
 
 Each release candidate has one entry. Build numbers identify iterations within a candidate. The [public RC.3 prerelease](https://github.com/chenxi101217/NightCity-Mod-Manager/releases/tag/v3.0.0-rc.3) includes RC.2. RC.4 and RC.5 were local previews.
 
+## 3.0.0-rc.7 — Local preview · Build 55
+
+This local preview keeps RC.6 preferences and the existing model cache. It has no public release tag.
+
+- Guide first-time users through language, appearance, edition, directory checks and mod sources. Reopen the guide from Help & Feedback.
+- Show five Mac framework checks with file ownership, architecture, permissions and pinned download targets in Status & Health.
+- Save imported ZIP paths per edition and offer to locate missing files. Restore localized verification warnings for newly exported ZIPs by content, including after a rename.
+- Use the detected game path for AI port eligibility and the subsequent request. Existing AI consent and supported plugin limits still apply.
+- Resume interrupted downloads across launches and check hashes before promoting downloads to the cache. Keep verified cached files when an offline copy fails validation.
+- Check all affected backups and file versions before bulk rollback, including overlapping installations. Report unreadable journals in History and block new installs and bulk rollback until repaired.
+
 ## [3.0.0-rc.6](https://github.com/chenxi101217/NightCity-Mod-Manager/releases/tag/v3.0.0-rc.6) — Public prerelease · Build 54
 
 This release includes the offline source and DLL review tools introduced in RC.4 and RC.5. Users can upgrade directly from RC.3. The preview uses separate app preferences. Installation history remains tied to the game directory.

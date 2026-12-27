@@ -11,7 +11,7 @@ from i18n import tr
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent if HERE.name == "installer" else HERE
 LICENSES = ROOT/"licenses" if HERE.name == "installer" else ROOT/"Licenses"
-BUILD = "3.0.0-rc.6-b54"
+BUILD = "3.0.0-rc.7-b55"
 
 
 def input_xml(proposal, reference):
@@ -156,4 +156,4 @@ def export(work, proposal, rows, destination, details):
     details.extend([tr("Mac 宿主通过 18/18 项，与 Windows 参考记录一致 16 项。"),
                     tr("另有两项差异。Mac 会创建缺失的缓存目录，并拒绝其他插件通过上级目录读取文件。"),
                     tr("已跳过游戏内加载。安装、卸载和已知问题见包内说明。"),str(target)])
-    return {"message":tr("已导出实验性 Mac Mod，未自动安装。"),"path":str(target),"details":details}
+    return {"verification":"xml" if exact else "xml-variant", "message":tr("已导出实验性 Mac Mod，未自动安装。"),"path":str(target),"details":details}

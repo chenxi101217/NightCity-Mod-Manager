@@ -532,5 +532,15 @@
   "原始 ZIP 不存在或是符号链接，已拒绝读取。": "The original ZIP is missing or is a symbolic link; refusing to read it.",
   "原始 ZIP 内容已变化或与确认的自动移植方案不一致，请重新分析后再试。": "The original ZIP changed or no longer matches the confirmed auto-port offer. Re-analyze and try again.",
   "原始 ZIP 的待移植插件清单无效或已变化，请重新分析后再试。": "The expected plugin list for auto-porting is invalid or changed. Re-analyze and try again.",
-  "输出目录或目标安装包路径包含符号链接或类型冲突，无法安全写入。": "The output folder or package path contains a symbolic link or type conflict and cannot be written safely."
+  "输出目录或目标安装包路径包含符号链接或类型冲突，无法安全写入。": "The output folder or package path contains a symbolic link or type conflict and cannot be written safely.",
+  "AI 移植仅通过本地编译和加载器检查，未验证 Windows 行为或游戏内加载。": "AI port passed local compilation and loader checks only. Windows behavior and in-game loading are unverified.",
+  "下载中断且缓存不可写。请检查网络或使用离线包。": "Download interrupted and the cache is unavailable. Check your connection or use offline packages.",
+  "另一个窗口正在下载前置包，请稍后重试。": "Another window is downloading frameworks. Try again shortly.",
+  "安装记录损坏或缺失，请先检查备份：{ids}": "Installation records are missing or damaged. Check backups first for {ids}.",
+  "实验性 XML 移植。仅验证共用 XML 行为，其余功能及游戏内加载未验证。": "Experimental XML port. Only shared XML behavior was tested. Other features and in-game loading are unverified.",
+  "实验性 XML 移植。宿主通过 18/18，Windows 对照一致 16/18。未验证游戏内加载。": "Experimental XML port. Passed 18/18 host checks and matched 16/18 Windows results. In-game loading is unverified.",
+  "无法使用下载缓存，请检查目录：{path}": "Cannot use the download cache. Check {path}.",
+  "无法保存移植提示。重新打开软件后，请自行核对验证范围。": "Could not save the port warning. Review verification details manually after restarting.",
+  "无法核对本地移植记录，请自行确认来源及兼容性。": "The local port record could not be checked. Verify the origin and compatibility.",
+  "生成时有待复核事项，请先核对移植项目。": "The draft had outstanding review notes. Check the saved project first."
 }

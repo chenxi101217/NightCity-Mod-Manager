@@ -589,16 +589,66 @@ def download_release(url, target, label):
                 "--proto", "=https", "--proto-redir", "=https", "--connect-timeout", "20",
                 "--max-time", "1800", "--speed-limit", "128", "--speed-time", "60",
                 "--retry", "2", "--retry-delay", "2", "--continue-at", "-",
-                "--output", str(part), url]
+                "--write-out", "%{http_code}", "--output", str(part), url]
         run = subprocess.run(args, capture_output=True, text=True)
         if run.returncode == 0 and part.is_file():
             part.replace(target)
             return True
+        # Range ignored or rejected. Restart only the unverified transfer.
+        if run.returncode in (33, 36) or (run.returncode == 22 and run.stdout.strip() == "416"):
+            part.unlink(missing_ok=True)
         if attempt == 2:
             return False
         print(tr("下载中断，正在重试：{name}").format(name=label))
         print(tr("剩余部分会从断点继续。"))
     return False
+
+
+def fetch_framework(url, destination, checksum, cache):
+    """Keep interrupted transfers across launches, separate from verified ZIPs."""
+    name = destination.name
+    directory = cache or destination.parent
+    transfer = directory / f".{name}.{checksum}.download"
+    part = transfer.with_suffix(".download.part")
+    lockfile = directory / ".downloads.lock"
+    with os.fdopen(os.open(lockfile, os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW, 0o600), "w") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ModError(tr("另一个窗口正在下载前置包，请稍后重试。"))
+        for item in (transfer, part):
+            if item.is_symlink() or (item.exists() and (not item.is_file() or item.stat().st_nlink != 1)):
+                raise ModError(tr("无法使用下载缓存，请检查目录：{path}").format(path=directory))
+        if part.is_file() and digest(part) == checksum:
+            part.replace(transfer)
+        if not transfer.is_file() or digest(transfer) != checksum:
+            transfer.unlink(missing_ok=True)
+            if not download_release(url, transfer, name):
+                if cache is None:
+                    raise ModError(tr("下载中断且缓存不可写。请检查网络或使用离线包。"))
+                raise ModError(tr("无法下载 {name}。可稍后重试（会从断点继续），或把发行 ZIP 放入"
+                                  "来源目录的 native-setup 文件夹，或放入缓存目录：{cache}")
+                               .format(name=name, cache=cache))
+        if digest(transfer) != checksum:
+            transfer.unlink()
+            raise ModError(tr("前置包 SHA-256 不匹配：{name}。请重新获取该文件后重试。").format(name=name))
+        if cache is None:
+            transfer.replace(destination)
+        else:
+            transfer.replace(cache / name)
+            shutil.copyfile(cache / name, destination)
+
+
+def cache_verified_archive(archive, cached):
+    if cached is None:
+        return
+    try:
+        with tempfile.TemporaryDirectory(dir=cached.parent) as folder:
+            staged = Path(folder) / "verified"
+            shutil.copyfile(archive, staged)
+            staged.replace(cached)
+    except OSError:
+        pass  # Caching a verified local ZIP is optional.
 
 
 def setup_native(root, source, profile, takeover=False, trust_manifest=False):
@@ -634,6 +684,8 @@ def setup_native(root, source, profile, takeover=False, trust_manifest=False):
         cache = setup_cache_dir()
         try:
             cache.mkdir(parents=True, exist_ok=True)
+            if cache.is_symlink() or not os.access(cache, os.W_OK):
+                cache = None
         except OSError:
             cache = None
         if plan is not None:
@@ -652,26 +704,19 @@ def setup_native(root, source, profile, takeover=False, trust_manifest=False):
             if offline.is_file():
                 print(tr("使用本地前置包（来源目录）：{name}").format(name=name))
                 shutil.copyfile(offline, archive_path)
-            elif cached is not None and cached.is_file() and digest(cached) == expected_hash:
+            elif url is None:
+                raise ModError(tr("找不到选定的离线清单。"))
+            elif cached is not None and not cached.is_symlink() and cached.is_file() and digest(cached) == expected_hash:
                 print(tr("使用已缓存的前置包（无需下载）：{name}").format(name=name))
                 shutil.copyfile(cached, archive_path)
             else:
                 print(tr("正在下载前置包 {index}/{total}：{name}").format(index=index, total=total, name=name))
                 print(tr("首次配置需要下载约 10–60 MB；下载支持断点续传，之后的配置会复用本地缓存。"))
-                if not download_release(url, archive_path, name):
-                    raise ModError(tr("无法下载 {name}。可稍后重试（会从断点继续），或把发行 ZIP 放入"
-                                      "来源目录的 native-setup 文件夹，或放入缓存目录：{cache}")
-                                  .format(name=name, cache=cache or setup_cache_dir()))
+                fetch_framework(url, archive_path, expected_hash, cache)
             if digest(archive_path) != expected_hash:
-                # A resumed or partial file can be corrupt: drop the cache copy and retry once fully.
-                if cached is not None:
-                    cached.unlink(missing_ok=True)
                 raise ModError(tr("前置包 SHA-256 不匹配：{name}。请重新获取该文件后重试。").format(name=name))
-            if cached is not None:
-                try:
-                    shutil.copyfile(archive_path, cached)
-                except OSError:
-                    pass
+            if offline.is_file():
+                cache_verified_archive(archive_path, cached)
             with ZipFile(archive_path) as archive:
                 for member in archive.infolist():
                     if member.is_dir():
@@ -965,12 +1010,16 @@ def lock(root):
 UNFINISHED = ("pending", "rolling-back")
 
 
-def restore(root, transaction, data):
+def restore_actions(root, transaction, data, projected=None):
     from runtime_cache import LOG_PATH, ROUTE_PATH, ROUTE_BYTES
     rows = data["files"]
     actions = []
+    seen = set()
     for row in rows:
         rel = row["path"]
+        if folded(rel) in seen:
+            raise ModError(tr("回退记录包含无效安装位置 {p0}").format(p0=rel))
+        seen.add(folded(rel))
         managed_extra = ((rel == LOG_PATH and row.get("runtime") == "xml-cache-v1")
                          or (rel == ROUTE_PATH and row.get("new") == hashlib.sha256(ROUTE_BYTES).hexdigest()))
         if not managed_extra and payload_path(relative_path(rel)) != rel and rel not in NATIVE_SETUP_PATHS:
@@ -979,7 +1028,9 @@ def restore(root, transaction, data):
             raise ModError(tr("回退记录包含无效安装位置 {p0}").format(p0=rel))
         target = game_path(root, rel)
         backup = game_path(transaction, "backup/" + rel)
-        current_hash = digest(target) if target.exists() else None
+        if projected is not None:
+            target = projected.get(folded(rel), target)
+        current_hash = digest(target) if target is not None and target.exists() else None
         old_hash = row["old"]
         if old_hash is not None and (not backup.is_file() or digest(backup) != old_hash):
             raise ModError(tr("备份缺失或已改变 {p0}").format(p0=rel))
@@ -997,6 +1048,14 @@ def restore(root, transaction, data):
         elif current_hash != row["new"]:
             raise ModError(tr("文件在安装后已变化，已停止回退 {p0}").format(p0=rel))
         actions.append((rel, backup if old_hash else None, current_hash, old_hash, runtime))
+        if projected is not None:
+            projected[folded(rel)] = backup if old_hash else None
+    return actions
+
+
+def restore(root, transaction, data):
+    rows = data["files"]
+    actions = restore_actions(root, transaction, data)
     journal = game_path(transaction, "journal.json")
     # A failed preflight must leave a completed installation untouched.
     write_json(journal, {**data, "status": "rolling-back"})
@@ -1042,6 +1101,22 @@ def read_journal(path, *, metadata_only=False):
     return data
 
 
+def damaged_journals(state):
+    if not state.is_dir():
+        return []
+    return sorted(child.name for child in state.iterdir()
+                  if re.fullmatch("[0-9a-f]{32}", child.name)
+                  and (child.is_symlink() or not child.is_dir()
+                       or (child / "journal.json").is_symlink()
+                       or read_journal(child / "journal.json") is None))
+
+
+def require_readable_history(state):
+    damaged = damaged_journals(state)
+    if damaged:
+        raise ModError(tr("安装记录损坏或缺失，请先检查备份：{ids}").format(ids=", ".join(damaged)))
+
+
 def incomplete(state):
     pending = []
     for journal in state.glob("*/journal.json"):
@@ -1054,6 +1129,7 @@ def incomplete(state):
 def install(root, entries, replace, profile="crossover", expected=None, setup_hash=None,
             takeover=False, runtime_outputs=None):
     with lock(root) as state:
+        require_readable_history(state)
         unfinished = incomplete(state)
         if unfinished:
             raise ModError(tr("存在未完成的安装，请先回退 ") + ", ".join(unfinished))
@@ -1290,13 +1366,30 @@ def history_entries(state):
 
 def reset(root):
     with lock(root) as state:
-        targets = [record["id"] for record in history_entries(state)
-                   if record["status"] != "rolled-back"]
-    if not targets:
-        print(tr("没有需要回退的安装记录"))
-        return
-    for transaction_id in targets:
-        rollback(root, transaction_id)
+        require_readable_history(state)
+        targets = []
+        for record in history_entries(state):
+            if record["status"] == "rolled-back":
+                continue
+            transaction = game_path(state, record["id"])
+            data = read_journal(game_path(transaction, "journal.json"))
+            if not data:
+                raise ModError(tr("回退记录损坏或不可读，请检查备份。"))
+            stamp = data.get("createdAt")
+            if not isinstance(stamp, (int, float)) or not 0 < stamp < 253402214400:
+                stamp = record["mtime"]
+            targets.append((data["status"] in UNFINISHED, stamp, transaction, data))
+        if not targets:
+            print(tr("没有需要回退的安装记录"))
+            return
+        targets.sort(key=lambda row: row[:2], reverse=True)
+        # A newer install can have overwritten an older one. Simulate the entire
+        # chain using its backups before changing even the first journal.
+        projected = {}
+        for _, _, transaction, data in targets:
+            restore_actions(root, transaction, data, projected)
+        for _, _, transaction, data in targets:
+            restore(root, transaction, data)
     print(tr("已全部回退 {p0} 笔安装，游戏目录已恢复到未安装状态").format(p0=len(targets)))
 
 
