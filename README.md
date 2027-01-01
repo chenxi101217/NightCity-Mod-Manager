@@ -2,13 +2,13 @@
 
 Manage **Cyberpunk 2077** mods on Apple Silicon Macs. Preview file changes, install dependencies, roll back recorded changes and convert supported Windows mod packages for the native Steam edition. CrossOver users can manage the Windows edition in an existing bottle.
 
-[**Public RC.7 downloads and checksums**](https://github.com/chenxi101217/NightCity-Mod-Manager/releases/tag/v3.0.0-rc.7) · [简体中文](README.zh-CN.md) · [Changelog](CHANGELOG.md)
+[**Download for Apple Silicon**](https://github.com/chenxi101217/NightCity-Mod-Manager/releases/download/v3.0.0-rc.8/NightCity-Mod-Manager-3.0.0-rc.8-arm64.zip) · [Release notes and checksums](https://github.com/chenxi101217/NightCity-Mod-Manager/releases/tag/v3.0.0-rc.8) · [简体中文](README.zh-CN.md) · [Changelog](CHANGELOG.md)
 
-> **3.0.0-rc.8 · Build 56 · Local preview · macOS 26 or later**
+> **3.0.0-rc.8 · Build 56 · Public prerelease · macOS 26 or later**
 >
-> RC.8 is a local preview. The link above and the screenshot below refer to RC.7. Features may be incomplete and compatibility varies by game build and mod.
+> This prerelease may have bugs or incomplete features. Compatibility varies by game build and mod. Use **History** to roll back mods installed before RC.8.
 
-![RC.7 · Mac Ports & AI with four tasks and Convert Mod ZIP selected](docs/preview-en.png)
+![RC.8 · Sample mod library with the sidebar, profiles, conflicts and restore points](docs/preview-en.png)
 
 ## First install
 
