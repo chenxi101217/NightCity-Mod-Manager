@@ -11,7 +11,7 @@ from i18n import tr
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent if HERE.name == "installer" else HERE
 LICENSES = ROOT/"licenses" if HERE.name == "installer" else ROOT/"Licenses"
-BUILD = "3.0.0-rc.7-b55"
+BUILD = "3.0.0-rc.8-b56"
 
 
 def input_xml(proposal, reference):

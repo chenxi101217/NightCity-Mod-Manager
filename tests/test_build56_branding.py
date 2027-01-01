@@ -1,4 +1,4 @@
-"""Build 55 guardrails: the visible app name no longer contains "AI".
+"""Build 56 guardrails: the visible app name no longer contains "AI".
 
 Internal identifiers (bundle ID and Application Support directory) intentionally
 remain stable so existing preferences, models and caches are not lost.
@@ -35,12 +35,12 @@ class VisibleAppNameTest(unittest.TestCase):
             self.assertIn('"CFBundleDisplayName" = "Night City Mod Manager Preview";', text)
             self.assertNotIn("AI Preview", text)
 
-    def test_build_number_is_55(self):
-        self.assertEqual(self.plist["CFBundleVersion"], "55")
+    def test_build_number_is_56(self):
+        self.assertEqual(self.plist["CFBundleVersion"], "56")
         dll_export = (ROOT / "installer/dll_export.py").read_text(encoding="utf-8")
-        self.assertIn('BUILD = "3.0.0-rc.7-b55"', dll_export)
-        self.assertIn("Build 55", self.readme)
-        self.assertIn("构建 55", self.readme_zh)
+        self.assertIn('BUILD = "3.0.0-rc.8-b56"', dll_export)
+        self.assertIn("Build 56", self.readme)
+        self.assertIn("构建 56", self.readme_zh)
 
     def test_packaging_uses_new_bundle_name(self):
         for rel in ("app/build.sh", "scripts/package_release.sh", "scripts/test_isolated.sh"):

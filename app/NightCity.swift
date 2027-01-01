@@ -21,7 +21,7 @@ private func reportLineNeedsAttention(_ line: String) -> Bool {
 
 private var releaseVersionString: String {
     Bundle.main.object(forInfoDictionaryKey: "NightCityReleaseVersion") as? String
-        ?? Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "3.0.0-rc.7"
+        ?? Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "3.0.0-rc.8"
 }
 
 private var buildNumberString: String {
@@ -287,6 +287,10 @@ struct Package: Decodable, Identifiable {
     let errors, needs: [String]
     let framework: String?
     let state: String?
+    var modID: String? = nil
+    var manageable: Bool? = nil
+    var size: Int64? = nil
+    var fileCount: Int? = nil
     var portWarning: String? = nil
     var missingImport: Bool? = nil
     var id: String { path }
@@ -297,6 +301,7 @@ struct Change: Codable, Identifiable {
     let path: String
     let replace: Bool
     let oldHash, newHash, source: String?
+    var removed: Bool? = nil
     var id: String { path }
 }
 
@@ -330,10 +335,15 @@ struct Record: Decodable, Identifiable {
     var files: [Change] = []
     let sources: [String]?
     let kind, rolledBackAt: String?
+    let operation: String?
+    let affectedIDs: [String]?
     var unfinished: Bool { status == "pending" || status == "rolling-back" }
     var title: String {
         if kind == "frameworks" { return tr("Mac 前置", "Mac frameworks") }
-        if let sources, !sources.isEmpty { return sources.joined(separator: listSeparator()) }
+        if let sources, !sources.isEmpty {
+            let prefix = operation.map { operationTitle($0) + " · " } ?? ""
+            return prefix + sources.joined(separator: listSeparator())
+        }
         return tr("记录 ", "Record ") + String(id.prefix(8))
     }
     var label: String {
@@ -415,6 +425,14 @@ struct AutoPort: Decodable {
 }
 
 struct Reply: Decodable {
+    var managed: [ManagedMod]? = nil
+    var contents: [ManagedFile]? = nil
+    var points: [RestorePoint]? = nil
+    var issues: [LibraryIssue]? = nil
+    var delta: [FileDelta]? = nil
+    var token: String? = nil
+    var affected: [String]? = nil
+    var reclaim: Int64? = nil
     var inputKind: String? = nil
     var directInstall: Bool? = nil
     var aiPort: AutoPort? = nil
@@ -465,6 +483,11 @@ struct Reply: Decodable {
 struct Request: Encodable {
     let command, profile, source: String
     let game: String?
+    var action: String? = nil
+    var token: String? = nil
+    var ids: [String]? = nil
+    var label: String? = nil
+    var point: String? = nil
     var files: [String] = []
     var required: [String] = []
     var replace = false
@@ -688,6 +711,17 @@ final class Model: ObservableObject {
     @Published var required: Set<String> = [] {
         didSet { if required != oldValue { invalidatePreview() } }
     }
+    @Published var showManager = false
+    @Published var managerStart = "mods"
+    @Published var managerFocus: String?
+    @Published var managed: [ManagedMod] = []
+    func openManager(_ page: String = "mods", focus: String? = nil) {
+        guard busy == nil else { return }
+        managerStart = page
+        managerFocus = focus
+        showManager = true
+    }
+
     @Published var guideStep = 0
     @Published var showGuide = !UserDefaults.standard.bool(forKey: "welcome-completed")
     @Published private(set) var damagedRecords: [String] = []
@@ -1558,6 +1592,7 @@ final class Model: ObservableObject {
     private func clearCatalog() {
         resetPreview()
         packages = []
+        managed = []
         selected.removeAll()
     }
 
@@ -1767,6 +1802,7 @@ final class Model: ObservableObject {
         // A completed scan is authoritative, even when it finds nothing. Keep the
         // old catalog from lingering after e.g. the last imported ZIP was removed.
         packages = answer.packages ?? []
+        managed = answer.managed ?? []
         selected.formIntersection(packages.filter { $0.errors.isEmpty }.map(\.path))
         if !keepFeedback || !answer.ok { feedback = answer }
         return answer.ok
@@ -2167,6 +2203,9 @@ struct InstallerView: View {
         } message: {
             Text(tr("约 876 MB。先连接 Hugging Face，失败时尝试 ModelScope。只下载固定版本的模型和分词器，不发送项目文件。",
                     "About 876 MB from Hugging Face with ModelScope as a fallback. Only pinned model and tokenizer files are downloaded. No project files are sent."))
+        }
+        .sheet(isPresented: $model.showManager) {
+            LibraryScreen(model: model).interactiveDismissDisabled(model.busy != nil)
         }
         .sheet(isPresented: $model.showGuide) {
             WelcomeGuide(model: model).interactiveDismissDisabled()
@@ -2656,6 +2695,17 @@ struct InstallerView: View {
             }
             .disabled(model.busy != nil)
 
+            HStack(spacing: 10) {
+                Button { model.openManager() } label: {
+                    Label(tr("Mod 管理", "Mod Manager"), systemImage: "switch.2")
+                }.buttonStyle(.borderedProminent).tint(prominentAccent)
+                Button(tr("配置方案", "Profiles")) { model.openManager("profiles") }
+                Button(tr("冲突检查", "Conflicts")) { model.openManager("conflicts") }
+                Button(tr("恢复点", "Restore points")) { model.openManager("points") }
+                Spacer()
+                Text(tr("已启用 \(model.managed.filter(\.active).count) 个", "\(model.managed.filter(\.active).count) enabled"))
+                    .font(.caption).foregroundStyle(.secondary)
+            }.disabled(model.busy != nil)
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                 TextField(tr("按名称筛选… (⌘F)", "Filter by name… (⌘F)"), text: $model.filter)
@@ -2944,6 +2994,8 @@ struct InstallerView: View {
                                      "Review verified framework download cache and rollback backups for the active game folder.")
                     )
                     Spacer()
+                    Button(tr("恢复点与清理", "Restore points & cleanup")) { model.openManager("points") }
+                        .disabled(model.busy != nil)
                     Button(tr("刷新用量", "Refresh usage")) {
                         Task { await model.refreshStorage() }
                     }
@@ -3377,6 +3429,8 @@ struct InstallerView: View {
     private var libraryActions: some View {
         let visible = modPackages.filter { $0.errors.isEmpty }
         return Menu {
+            Button(tr("管理已启用的 Mod…", "Manage enabled mods…")) { model.openManager() }
+            Divider()
             Button(tr("勾选筛选结果中的可用 Mod", "Select all matching mods")) {
                 model.selected.formUnion(visible.map(\.path))
                 model.resetPreview()
@@ -3509,6 +3563,11 @@ struct InstallerView: View {
             if package.missingImport == true {
                 Button(tr("重新定位…", "Locate…")) { model.locateImported(package.path) }
                     .disabled(model.busy != nil)
+            }
+            if let key = package.modID, package.manageable == true {
+                Button { model.openManager(focus: key) } label: {
+                    Label(tr("详情", "Details"), systemImage: "info.circle")
+                }.buttonStyle(.borderless)
             }
             let badge = stateBadge(package.state)
             if !badge.label.isEmpty {
@@ -4399,6 +4458,14 @@ struct InstallerView: View {
                             HStack {
                                 Text(verbatim: display(URL(fileURLWithPath: path).lastPathComponent)).help(display(path))
                                 Spacer()
+                                if let key = model.packages.first(where: { $0.path == path && $0.manageable == true })?.modID {
+                                    Button(tr("详情", "Details")) { model.openManager(focus: key) }
+                                }
+                                Button(tr("记录", "History")) {
+                                    model.historySearch = URL(fileURLWithPath: path).lastPathComponent
+                                    model.historyFilter = "all"
+                                    model.section = .history
+                                }
                                 if model.selected.contains(path) {
                                     Button(tr("取消选择", "Deselect")) {
                                         model.selected.remove(path)
@@ -4593,7 +4660,7 @@ struct InstallerView: View {
                                     if !record.unfinished {
                                         Text(record.status == "rolled-back"
                                              ? (file.replace ? tr("已还原", "Restored") : tr("已移除", "Removed"))
-                                             : (file.replace ? tr("已替换", "Replaced") : tr("已新增", "Added")))
+                                             : (file.removed == true ? tr("已移除", "Removed") : (file.replace ? tr("已替换", "Replaced") : tr("已新增", "Added"))))
                                             .foregroundStyle(.secondary)
                                     }
                                     Text(verbatim: display(file.path)).textSelection(.enabled)
@@ -4905,6 +4972,755 @@ private struct WelcomeGuide: View {
         }
     }
 }
+
+// MARK: - Managed mods
+
+private func operationTitle(_ action: String) -> String {
+    switch action {
+    case "disable": tr("停用", "Disable")
+    case "enable": tr("启用", "Enable")
+    case "uninstall": tr("卸载", "Uninstall")
+    case "restore": tr("恢复", "Restore")
+    case "cleanup": tr("清理备份", "Clean backups")
+    default: tr("切换方案", "Switch profile")
+    }
+}
+
+struct ManagedMod: Decodable, Identifiable {
+    let id, name: String
+    let active: Bool
+    let size: Int64
+    let fileCount: Int
+    let installed, updated: Double
+    let needs: [String]
+}
+
+struct ManagedFile: Decodable, Identifiable {
+    let path, status, hash: String
+    let owners: [String]
+    let replaces: Bool
+    let actual: String?
+    var id: String { path }
+    var label: String {
+        switch status {
+        case "match": tr("一致", "Matches")
+        case "shared": tr("共用", "Shared")
+        case "changed": tr("外部修改", "External change")
+        case "shadowed": tr("被覆盖", "Overridden")
+        case "external": tr("外部文件", "External file")
+        default: tr("未写入", "Absent")
+        }
+    }
+}
+
+struct LibraryIssue: Decodable {
+    let path, reason: String
+    let owners, packages: [String]
+    var label: String {
+        switch reason {
+        case "shared": tr("内容相同，只写入一次", "Identical contents, written once")
+        case "script": tr("不同目录有同名脚本，请核对定义", "Same script name in different folders. Check definitions.")
+        case "external": tr("安装后被修改或移走", "Changed or missing since installation")
+        case "dependency": tr("缺少依赖或前置检查未通过", "Missing dependency or failed framework check")
+        case "version": tr("同一前置有多个不同的包，需确认版本", "Multiple builds of the same framework. Check versions.")
+        default: tr("同一目标有不同内容", "Different contents at the same path")
+        }
+    }
+}
+
+struct RestorePoint: Decodable, Identifiable {
+    let id, name: String
+    let time: Double
+    let files, names: [String]
+    let available: Bool
+}
+
+struct FileDelta: Decodable, Identifiable {
+    let path, new, source: String
+    let old: String?
+    var id: String { path }
+    var label: String {
+        if new == "removed" { return tr("移除", "Remove") }
+        return old == nil ? tr("新增", "Add") : tr("替换", "Replace")
+    }
+}
+
+struct ModNotes: Codable {
+    var version = ""
+    var author = ""
+    var tags = ""
+    var note = ""
+    var favorite = false
+}
+
+struct ProfileEntry: Codable, Identifiable {
+    let id, name, version: String
+}
+
+struct ModProfile: Codable, Identifiable {
+    var id = UUID()
+    var format = 1
+    var edition, name: String
+    var items: [ProfileEntry]
+    func valid(for edition: String) -> Bool {
+        format == 1 && self.edition == edition && items.count <= 5000 && name.count <= 120 &&
+        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        Set(items.map(\.id)).count == items.count && items.allSatisfy {
+            $0.id.count == 64 && $0.id.allSatisfy { "0123456789abcdef".contains($0) } &&
+            !$0.name.contains("/") && !$0.name.contains("\\") && $0.name.count <= 512 && $0.version.count <= 120
+        }
+    }
+}
+
+@MainActor
+final class LibrarySession: ObservableObject {
+    @Published var page = "mods"
+    @Published var focus: String?
+    @Published var search = ""
+    @Published var onlyFavorites = false
+    @Published var status = ""
+    @Published var problem = false
+    @Published var details: [ManagedFile] = []
+    @Published var issues: [LibraryIssue] = []
+    @Published var points: [RestorePoint] = []
+    @Published var reclaim: Int64 = 0
+    @Published var pointLabel = ""
+    @Published var review: Reply?
+    @Published var pending: Request?
+    @Published var chosen: UUID?
+    @Published var draftName = ""
+    @Published var draft: [ProfileEntry] = []
+    @Published var confirmDelete = false
+    @Published var profiles: [ModProfile] = [] {
+        didSet {
+            if let data = try? JSONEncoder().encode(profiles) {
+                UserDefaults.standard.set(data, forKey: "mod-profiles-v1")
+            }
+        }
+    }
+    @Published var notes: [String: ModNotes] = [:] {
+        didSet {
+            if let data = try? JSONEncoder().encode(notes) {
+                UserDefaults.standard.set(data, forKey: "mod-notes-v1")
+            }
+        }
+    }
+
+    init() {
+        let defaults = UserDefaults.standard
+        if let data = defaults.data(forKey: "mod-profiles-v1") {
+            profiles = (try? JSONDecoder().decode([ModProfile].self, from: data)) ?? []
+        }
+        if let data = defaults.data(forKey: "mod-notes-v1") {
+            notes = (try? JSONDecoder().decode([String: ModNotes].self, from: data)) ?? [:]
+        }
+    }
+
+    func entry(_ mod: ManagedMod) -> ProfileEntry {
+        ProfileEntry(id: mod.id, name: mod.name, version: notes[mod.id]?.version ?? "")
+    }
+
+    func select(_ profile: ModProfile?, fallback: [ManagedMod] = []) {
+        chosen = profile?.id
+        draftName = profile?.name ?? ""
+        draft = profile?.items ?? fallback.filter(\.active).map(entry)
+        status = ""
+    }
+
+    func inform(_ text: String, error: Bool = false) {
+        status = text
+        problem = error
+    }
+
+    func save(_ edition: String, copy: Bool = false) {
+        let title = draftName.trimmingCharacters(in: .whitespacesAndNewlines)
+        var value = ModProfile(edition: edition, name: title, items: draft)
+        if copy { value.name += tr(" 副本", " copy") }
+        guard value.valid(for: edition) else {
+            inform(tr("请填写不超过 120 字的方案名并核对清单。", "Check the manifest and enter a name of up to 120 characters."), error: true)
+            return
+        }
+        if !copy, let id = chosen, let index = profiles.firstIndex(where: { $0.id == id }) {
+            value.id = id
+            profiles[index] = value
+        } else {
+            profiles.append(value)
+        }
+        select(value)
+        inform(tr("已保存方案。切换前仍需预览。", "Profile saved. Preview before switching."))
+    }
+
+    func importProfile(_ edition: String) {
+        let picker = NSOpenPanel()
+        picker.allowedContentTypes = [.json]
+        guard picker.runModal() == .OK, let file = picker.url else { return }
+        guard let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 4_194_304,
+              let data = try? Data(contentsOf: file),
+              var value = try? JSONDecoder().decode(ModProfile.self, from: data), value.valid(for: edition) else {
+            inform(tr("方案格式无效、过大或游戏模式不同。", "The profile is invalid, too large or for a different edition."), error: true)
+            return
+        }
+        value.id = UUID()
+        profiles.append(value)
+        select(value)
+        inform(tr("已导入清单。缺失的 ZIP 需单独添加。", "Manifest imported. Add missing ZIPs separately."))
+    }
+
+    func exportProfile(_ edition: String) {
+        let value = ModProfile(edition: edition, name: draftName, items: draft)
+        guard value.valid(for: edition) else { return }
+        let picker = NSSavePanel()
+        picker.allowedContentTypes = [.json]
+        picker.nameFieldStringValue = "NightCity-Profile.json"
+        guard picker.runModal() == .OK, let url = picker.url else { return }
+        do {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            try encoder.encode(value).write(to: url, options: .atomic)
+            inform(tr("已导出方案清单。", "Profile manifest exported."))
+        } catch {
+            inform(tr("无法写入，请检查目标目录。", "Could not write the file. Check the destination."), error: true)
+        }
+    }
+
+    func load(_ model: Model, page: String, focus: String? = nil) async {
+        guard model.busy == nil else { return }
+        self.page = page
+        self.focus = focus
+        details = []
+        issues = []
+        status = ""
+        review = nil
+        pending = nil
+        if page == "profiles" { return }
+        if page == "mods" && focus == nil { return }
+        guard model.doctor?.path != nil else {
+            inform(tr("请先在「状态检查」核对游戏目录。", "Verify the game folder in Status & Health first."), error: true)
+            return
+        }
+        model.busy = tr("正在核对文件", "Checking files")
+        defer { model.busy = nil }
+        let command = page == "mods" ? "library-info" : (page == "conflicts" ? "library-conflicts" : "library-points")
+        var input = model.request(command)
+        input.ids = focus.map { [$0] }
+        input.files = model.packages.filter { pkg in
+            pkg.errors.isEmpty && (focus == nil || pkg.modID == focus)
+        }.map(\.path)
+        let result = await model.perform(input)
+        if result.ok {
+            details = result.contents ?? []
+            issues = result.issues ?? []
+            points = result.points ?? []
+            reclaim = result.reclaim ?? 0
+        } else {
+            inform(result.message, error: true)
+        }
+    }
+
+    func plan(_ model: Model, _ action: String, ids: [String] = [], point: String? = nil) async {
+        guard model.canModifyGame else { return }
+        model.busy = tr("正在预检管理操作", "Checking changes")
+        defer { model.busy = nil }
+        var request = model.request("library-plan")
+        request.ids = ids
+        request.action = action
+        request.point = point
+        let keys = Set(ids)
+        request.files = model.packages.filter { keys.contains($0.modID ?? "") && $0.manageable == true }.map(\.path)
+        let result = await model.perform(request)
+        if result.ok {
+            review = result
+            pending = request
+            status = ""
+        } else {
+            inform(result.message, error: true)
+        }
+    }
+
+    func apply(_ model: Model, savePoint: Bool = false) async {
+        guard model.canModifyGame else { return }
+        var request = model.request(savePoint ? "library-save" : "library-apply")
+        if savePoint {
+            request.label = pointLabel
+        } else {
+            guard let original = pending, let token = review?.token, original.game == request.game,
+                  original.profile == request.profile, review?.issues?.isEmpty == true else { return }
+            request.ids = original.ids
+            request.action = original.action
+            request.point = original.point
+            request.files = original.files
+            request.token = token
+        }
+        model.busy = tr("正在应用已确认的变更", "Applying confirmed changes")
+        let answer = await model.perform(request, cancellable: false)
+        model.busy = nil
+        review = nil
+        pending = nil
+        if savePoint && answer.ok { pointLabel = "" }
+        if !savePoint {
+            model.resetPreview()
+            await model.checkGame(preserveUI: true)
+        }
+        await load(model, page: page, focus: request.action == "uninstall" ? nil : focus)
+        inform(answer.message, error: !answer.ok)
+        model.feedback = answer
+    }
+}
+
+
+private struct LibraryScreen: View {
+    @ObservedObject var model: Model
+    @StateObject private var ui = LibrarySession()
+    @AppStorage("hide-local-paths") private var hidePaths = false
+
+    private var edition: String { model.profile.rawValue }
+    private var catalog: [ManagedMod] {
+        var result = model.managed
+        var seen = Set(result.map(\.id))
+        for package in model.packages where package.manageable == true {
+            if let id = package.modID, seen.insert(id).inserted {
+                result.append(ManagedMod(id: id, name: URL(fileURLWithPath: package.path).lastPathComponent,
+                                         active: false, size: package.size ?? 0, fileCount: package.fileCount ?? 0,
+                                         installed: 0, updated: 0, needs: package.needs))
+            }
+        }
+        return result
+    }
+    private func display(_ text: String) -> String { hidePaths ? model.redact(text) : text }
+    private func date(_ time: Double) -> String {
+        Date(timeIntervalSince1970: time).formatted(date: .numeric, time: .shortened)
+    }
+    private func size(_ bytes: Int64) -> String { ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
+    private func state(_ item: ManagedMod) -> String {
+        if item.active { return tr("已启用", "Enabled") }
+        return item.installed == 0 ? tr("候选包", "Candidate") : tr("已停用", "Disabled")
+    }
+    private func history(_ value: String) {
+        model.historyFilter = "all"
+        model.historySearch = value
+        model.section = .history
+        model.showManager = false
+    }
+    private func navigate(_ page: String, _ id: String? = nil) {
+        Task { await ui.load(model, page: page, focus: id) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Label(tr("Mod 管理", "Mod Manager"), systemImage: "square.stack.3d.up")
+                    .font(.title2.bold()).foregroundStyle(accent)
+                Text(model.profile.title).font(.callout).foregroundStyle(.secondary)
+                Spacer()
+                Button(tr("完成", "Done")) { model.showManager = false }
+                    .keyboardShortcut(.cancelAction).disabled(model.busy != nil)
+            }
+            Picker(tr("管理工具", "Management tools"), selection: Binding(get: { ui.page }, set: { navigate($0) })) {
+                Text(tr("Mod 详情", "Mod details")).tag("mods")
+                Text(tr("配置方案", "Profiles")).tag("profiles")
+                Text(tr("冲突检查", "Conflicts")).tag("conflicts")
+                Text(tr("恢复点", "Restore points")).tag("points")
+            }.labelsHidden().pickerStyle(.segmented).disabled(ui.review != nil || model.busy != nil)
+
+            Group {
+                if let result = ui.review { preview(result) }
+                else {
+                    switch ui.page {
+                    case "profiles": profiles
+                    case "conflicts": conflicts
+                    case "points": backups
+                    default: modList
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .padding(14).background(panel, in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(divider))
+            .disabled(model.busy != nil)
+            if let busy = model.busy {
+                HStack { ProgressView().controlSize(.small); Text(busy) }
+            } else if !ui.status.isEmpty {
+                Text(display(ui.status)).foregroundStyle(ui.problem ? Color.orange : accent)
+                    .lineLimit(3).textSelection(.enabled)
+            } else if !model.canModifyGame {
+                Text(tr("请检查游戏目录和操作记录，解决未完成的事务后再应用变更。",
+                        "Check the game folder and History. Resolve interrupted transactions before applying changes."))
+                    .foregroundStyle(.orange)
+            } else {
+                Text(tr("仅管理有明确文件归属的普通 Mod。旧版安装、前置和专用运行时仍从操作记录回退。",
+                        "Use History for older installs, frameworks and special runtimes. Only tracked mods can be switched individually."))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(20).frame(width: 834, height: 568).background(windowBackground)
+        .task {
+            ui.select(nil, fallback: model.managed)
+            let page = model.managerStart
+            await ui.load(model, page: page, focus: model.managerFocus ?? (page == "mods" ? catalog.first?.id : nil))
+        }
+        .alert(tr("删除此配置方案？", "Delete this profile?"), isPresented: $ui.confirmDelete) {
+            Button(tr("取消", "Cancel"), role: .cancel) {}
+            Button(tr("删除", "Delete"), role: .destructive) {
+                ui.profiles.removeAll { $0.id == ui.chosen }
+                ui.select(nil, fallback: model.managed)
+            }
+        } message: {
+            Text(tr("已安装的文件会保留。", "Installed files will be kept."))
+        }
+    }
+
+    private var modList: some View {
+        let all = catalog
+        let visible = all.filter { mod in
+            let note = ui.notes[mod.id] ?? ModNotes()
+            return (!ui.onlyFavorites || note.favorite) && (ui.search.isEmpty ||
+                [mod.name, note.tags, note.author, note.note, note.version].contains { $0.localizedCaseInsensitiveContains(ui.search) })
+        }
+        return HStack(alignment: .top, spacing: 14) {
+            VStack(alignment: .leading) {
+                HStack {
+                    TextField(tr("搜索名称、标签或作者", "Search name, tag or author"), text: $ui.search)
+                    Toggle(isOn: $ui.onlyFavorites) {
+                        Label(tr("仅收藏", "Favorites only"), systemImage: ui.onlyFavorites ? "star.fill" : "star")
+                    }.toggleStyle(.button).labelStyle(.iconOnly)
+                }
+                ScrollView {
+                    LazyVStack(spacing: 5) {
+                        ForEach(visible) { item in
+                            Button {
+                                navigate("mods", item.id)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 5) {
+                                    Text(verbatim: item.name).fontWeight(.medium).lineLimit(2).truncationMode(.middle)
+                                    HStack {
+                                        if ui.notes[item.id]?.favorite == true { Image(systemName: "star.fill").foregroundStyle(.orange) }
+                                        Text(state(item)).foregroundStyle(item.active ? accent : .secondary)
+                                        Spacer()
+                                        Text(ui.notes[item.id]?.version ?? "").lineLimit(1)
+                                        Text(String(item.id.prefix(8))).monospaced().foregroundStyle(.secondary)
+                                    }.font(.caption)
+                                }
+                                .padding(9).frame(maxWidth: .infinity, alignment: .leading)
+                                .background(accent.opacity(ui.focus == item.id ? 0.16 : 0.035), in: RoundedRectangle(cornerRadius: 8))
+                                .contentShape(Rectangle())
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                }
+            }.frame(width: 225)
+            Divider()
+            if let item = all.first(where: { $0.id == ui.focus }) {
+                detail(item)
+            } else {
+                ContentUnavailableView(tr("选择一个 Mod", "Select a mod"), systemImage: "shippingbox",
+                    description: Text(tr("先在文件库添加可用 ZIP，或从左侧选择一个已管理的 Mod。",
+                                         "Add a compatible ZIP to the library or choose a managed mod on the left.")))
+            }
+        }
+    }
+
+    private func detail(_ item: ManagedMod) -> some View {
+        let pkg = model.packages.first { $0.modID == item.id }
+        let notes = Binding(get: { ui.notes[item.id] ?? ModNotes() }, set: { ui.notes[item.id] = $0 })
+        let related = model.records.filter { $0.affectedIDs?.contains(item.id) == true }
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(verbatim: item.name).font(.headline).lineLimit(2).truncationMode(.middle).textSelection(.enabled)
+                Spacer()
+                Toggle(isOn: notes.favorite) {
+                    Label(tr("收藏", "Favorite"), systemImage: notes.favorite.wrappedValue ? "star.fill" : "star")
+                }.toggleStyle(.button).labelStyle(.iconOnly)
+            }
+            HStack {
+                Button(operationTitle(item.active ? "disable" : "enable") + "…") {
+                    Task { await ui.plan(model, item.active ? "disable" : "enable", ids: [item.id]) }
+                }.buttonStyle(.borderedProminent).tint(prominentAccent).disabled(!model.canModifyGame)
+                if item.installed > 0 {
+                    Button(tr("卸载…", "Uninstall…")) { Task { await ui.plan(model, "uninstall", ids: [item.id]) } }
+                        .disabled(!model.canModifyGame)
+                }
+                Spacer()
+                Button(tr("操作记录", "History")) { history(item.name) }
+            }
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("\(state(item))  ·  \(size(item.size))  ·  \(item.fileCount) " + tr("个文件", "files")).fontWeight(.medium)
+                    if let pkg {
+                        Text(display(pkg.path)).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                        if let warning = pkg.portWarning { Text(warning).foregroundStyle(.orange) }
+                        let copies = model.packages.filter { $0.modID == item.id }
+                        if copies.count > 1 {
+                            DisclosureGroup(tr("找到 \(copies.count) 份相同 ZIP", "\(copies.count) identical ZIPs")) {
+                                ForEach(copies) { copy in Text(display(copy.path)).textSelection(.enabled).font(.caption) }
+                            }
+                        }
+                    } else {
+                        Text(tr("来源 ZIP 未找到。已管理文件可从事务备份恢复。", "Source ZIP missing. Tracked files can be restored from transaction backups."))
+                            .foregroundStyle(.secondary)
+                    }
+                    if item.installed > 0 {
+                        Text(tr("首次安装 \(date(item.installed)) · 上次变更 \(date(item.updated))",
+                                "Installed \(date(item.installed)) · Changed \(date(item.updated))")).font(.caption)
+                    }
+                    Text(tr("依赖  ", "Dependencies  ") + (item.needs.isEmpty ? tr("未识别到", "None detected") : item.needs.joined(separator: ", ")))
+                    Text(tr("符合当前模式的文件布局。游戏内兼容性和依赖版本未知。",
+                            "Layout matches this edition. In-game compatibility and required versions are unknown."))
+                        .font(.caption).foregroundStyle(.secondary)
+                    HStack {
+                        TextField(tr("版本（未知）", "Version (unknown)"), text: notes.version)
+                        TextField(tr("作者（未知）", "Author (unknown)"), text: notes.author)
+                    }
+                    TextField(tr("标签，以逗号分隔", "Tags, separated by commas"), text: notes.tags)
+                    TextField(tr("本地备注", "Private notes"), text: notes.note, axis: .vertical).lineLimit(1...3)
+                    Text(tr("元数据可手动填写，修改自动保存在本机。", "Edit metadata here. Changes are saved locally."))
+                        .font(.caption).foregroundStyle(.secondary)
+                    Divider()
+                    Text(tr("文件与归属", "Files and ownership")).font(.headline)
+                    LazyVStack(alignment: .leading, spacing: 7) {
+                        ForEach(ui.details) { file in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(verbatim: file.path).font(.caption.monospaced()).textSelection(.enabled)
+                                Text(([file.label] + (file.replaces ? [tr("覆盖原件", "Original backed up")] : []) + file.owners).joined(separator: " · "))
+                                    .font(.caption).foregroundStyle(file.status == "changed" || file.status == "shadowed" ? Color.orange : .secondary)
+                                if let actual = file.actual, actual != file.hash {
+                                    Text("SHA-256  \(file.hash.prefix(12)) → \(actual.prefix(12))").font(.caption.monospaced())
+                                }
+                            }
+                        }
+                    }
+                    ForEach(related) { record in
+                        Button("\(record.date) · \(record.title) · \(record.label)") { history(record.id) }.buttonStyle(.link)
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+
+    private var profiles: some View {
+        let all = catalog
+        let editionProfiles = ui.profiles.filter { $0.edition == edition }
+        let available = Set(all.map(\.id))
+        let missing = ui.draft.filter { !available.contains($0.id) }
+        let selected = Set(ui.draft.map(\.id))
+        return HStack(alignment: .top, spacing: 14) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text(tr("已保存", "Saved profiles")).font(.headline)
+                    Spacer()
+                    Button(tr("新建", "New")) { ui.select(nil, fallback: model.managed) }
+                }
+                ScrollView {
+                    LazyVStack(spacing: 6) {
+                        ForEach(editionProfiles) { profile in
+                            Button { ui.select(profile) } label: {
+                                HStack {
+                                    Text(verbatim: profile.name).lineLimit(2)
+                                    Spacer()
+                                    Text("\(profile.items.count)").monospacedDigit()
+                                }
+                                .padding(9).background(accent.opacity(ui.chosen == profile.id ? 0.18 : 0.04), in: RoundedRectangle(cornerRadius: 7))
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                }
+                Button(tr("导入 JSON…", "Import JSON…")) { ui.importProfile(edition) }
+                Button(tr("导出清单…", "Export manifest…")) { ui.exportProfile(edition) }
+                    .disabled(ui.draftName.isEmpty)
+                Text(tr("仅分享模式、方案名、包名、版本和 SHA-256。导入不会自动写入游戏。",
+                        "Shares edition, profile name, filenames, versions and hashes. Importing leaves game files untouched."))
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }.frame(width: 204)
+            Divider()
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    TextField(tr("方案名称", "Profile name"), text: $ui.draftName)
+                    Button(tr("保存", "Save")) { ui.save(edition) }
+                    Button(tr("复制", "Duplicate")) { ui.save(edition, copy: true) }.disabled(ui.chosen == nil)
+                    Button(tr("删除", "Delete"), role: .destructive) { ui.confirmDelete = true }.disabled(ui.chosen == nil)
+                }
+                HStack {
+                    Text(tr("已选 \(ui.draft.count) 项", "\(ui.draft.count) selected")).fontWeight(.semibold)
+                    Spacer()
+                    Button(tr("使用当前组合", "Use enabled")) { ui.draft = model.managed.filter(\.active).map(ui.entry) }
+                    Button(tr("全部停用", "Disable all")) { ui.draft = [] }
+                }
+                Divider()
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 10) {
+                        ForEach(missing) { entry in
+                            HStack {
+                                Label(entry.name + " · " + String(entry.id.prefix(10)), systemImage: "exclamationmark.triangle")
+                                    .foregroundStyle(.orange)
+                                Spacer()
+                                Button(tr("移出方案", "Exclude")) { ui.draft.removeAll { $0.id == entry.id } }
+                            }
+                        }
+                        ForEach(all) { item in
+                            Toggle(isOn: Binding(get: { selected.contains(item.id) }, set: { value in
+                                ui.draft.removeAll { $0.id == item.id }
+                                if value { ui.draft.append(ui.entry(item)) }
+                            })) {
+                                HStack {
+                                    Text(verbatim: item.name).lineLimit(2)
+                                    Spacer()
+                                    Text(ui.draft.first(where: { $0.id == item.id })?.version ?? ui.notes[item.id]?.version ?? "")
+                                    Text(String(item.id.prefix(10))).monospaced().foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                }
+                if !missing.isEmpty {
+                    Text(tr("请先添加缺失的同版 ZIP，或从方案移除。", "Add the exact missing ZIPs or exclude them from the profile."))
+                        .foregroundStyle(.orange).font(.caption)
+                }
+                HStack {
+                    Text(tr("未勾选的已管理 Mod 将停用。", "Unchecked managed mods will be disabled."))
+                        .foregroundStyle(.secondary).font(.caption)
+                    Spacer()
+                    Button(tr("预览切换…", "Preview switch…")) {
+                        Task { await ui.plan(model, "switch", ids: ui.draft.map(\.id)) }
+                    }.buttonStyle(.borderedProminent).tint(prominentAccent)
+                        .disabled(!missing.isEmpty || !model.canModifyGame)
+                }
+            }
+        }
+    }
+
+    private func issueRow(_ issue: LibraryIssue) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Label(issue.label, systemImage: issue.reason == "shared" ? "link" : "exclamationmark.triangle")
+                .foregroundStyle(issue.reason == "shared" ? accent : Color.orange)
+            Text(verbatim: issue.path).textSelection(.enabled).font(.caption.monospaced())
+            ForEach(Array(issue.packages.enumerated()), id: \.offset) { index, name in
+                HStack {
+                    if issue.owners.indices.contains(index) {
+                        Button(name + " · " + issue.owners[index].prefix(10)) {
+                            ui.search = ""
+                            ui.onlyFavorites = false
+                            navigate("mods", issue.owners[index])
+                        }.buttonStyle(.link)
+                    } else { Text(name) }
+                    Spacer()
+                    Button(tr("查看记录", "History")) { history(name) }
+                }
+            }
+            Divider()
+        }
+    }
+
+    private var conflicts: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(tr("对比活动 Mod 与库中所有候选包。不同目录的同名脚本仅提示潜在风险，缺少版本声明时无法断定依赖兼容。",
+                    "Compares enabled mods and library candidates. Same-name scripts are a warning. Missing version declarations limit dependency checks."))
+                .foregroundStyle(.secondary)
+            if ui.issues.isEmpty && model.busy == nil && !ui.problem {
+                ContentUnavailableView(tr("未发现已知冲突", "No known conflicts detected"), systemImage: "checkmark.circle")
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        ForEach(Array(ui.issues.enumerated()), id: \.offset) { _, issue in issueRow(issue) }
+                    }
+                }
+            }
+        }
+    }
+
+    private var backups: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                TextField(tr("恢复点名称", "Restore point name"), text: $ui.pointLabel)
+                Button(tr("创建恢复点", "Create restore point")) {
+                    Task { await ui.apply(model, savePoint: true) }
+                }.disabled(!model.canModifyGame || ui.pointLabel.isEmpty)
+            }
+            Text(tr("记录已管理 Mod 的组合和文件，引用现有事务备份。回退原事务后对应恢复点可能失效。不包含存档、外部 Mod 或游戏本体。",
+                    "Restore points reference managed mods and transaction backups. Rolling back the original transaction can invalidate a point. Saves, external mods and game data are excluded."))
+                .font(.caption).foregroundStyle(.secondary)
+            Divider()
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 14) {
+                    ForEach(ui.points) { point in
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack {
+                                Text(point.name.isEmpty ? tr("自动恢复点", "Automatic restore point") : point.name).fontWeight(.semibold)
+                                Text(date(point.time)).foregroundStyle(.secondary)
+                                Spacer()
+                                Button(point.available ? tr("预览恢复…", "Preview restore…") : tr("原记录已回退", "Source rolled back")) {
+                                    Task { await ui.plan(model, "restore", point: point.id) }
+                                }.disabled(!point.available || !model.canModifyGame)
+                            }
+                            if !point.names.isEmpty { Text(point.names.joined(separator: listSeparator())).lineLimit(2) }
+                            DisclosureGroup(tr("\(point.files.count) 个文件", "\(point.files.count) files")) {
+                                LazyVStack(alignment: .leading) {
+                                    ForEach(point.files, id: \.self) { path in Text(verbatim: path).font(.caption.monospaced()) }
+                                }
+                            }
+                        }
+                        Divider()
+                    }
+                }
+            }
+            HStack {
+                Text(tr("可清理的回退备份  \(size(ui.reclaim))", "Reclaimable rollback backups  \(size(ui.reclaim))"))
+                Spacer()
+                Button(tr("预览清理…", "Preview cleanup…")) { Task { await ui.plan(model, "cleanup") } }
+                    .disabled(ui.reclaim == 0 || !model.canModifyGame)
+            }
+        }
+    }
+
+    private func preview(_ reply: Reply) -> some View {
+        let rows = reply.delta ?? []
+        let issues = reply.issues ?? []
+        let affected = reply.affected ?? []
+        let action = ui.pending?.action ?? ""
+        let hasWork = !rows.isEmpty || !affected.isEmpty
+        let keys = Set(ui.pending?.ids ?? [])
+        let warnings = Set(model.packages.filter { keys.contains($0.modID ?? "") }.compactMap(\.portWarning))
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(operationTitle(action)).font(.headline)
+                Spacer()
+                Text(tr("\(rows.count) 项文件变更 · \(issues.count) 项阻塞", "\(rows.count) file changes · \(issues.count) blockers"))
+            }
+            Text(reply.message).foregroundStyle(.secondary)
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 8) {
+                    if !affected.isEmpty { Text(affected.joined(separator: listSeparator())).fontWeight(.medium) }
+                    ForEach(warnings.sorted(), id: \.self) { text in Text(text).foregroundStyle(.orange) }
+                    ForEach(Array(issues.enumerated()), id: \.offset) { _, issue in issueRow(issue) }
+                    if !hasWork && issues.isEmpty {
+                        Text(tr("与当前状态一致。", "Already matches the current state."))
+                    }
+                    ForEach(rows) { row in
+                        HStack(alignment: .top) {
+                            Text(row.label).frame(width: 65, alignment: .leading).foregroundStyle(row.new == "removed" ? Color.orange : accent)
+                            Text(verbatim: display(row.path)).textSelection(.enabled).font(.caption.monospaced())
+                            Spacer()
+                            Text(verbatim: row.source).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                        }
+                    }
+                }
+            }
+            Divider()
+            HStack {
+                Button(tr("返回", "Back")) { ui.pending = nil; ui.review = nil }
+                Text(action == "cleanup" ? tr("清理后无法撤销。", "Cleanup cannot be undone.")
+                     : tr("请关闭游戏。变更前将自动保留恢复点。", "Quit the game. A restore point will be kept before changes."))
+                    .font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button(tr("确认", "Confirm") + " · " + operationTitle(action)) { Task { await ui.apply(model) } }
+                    .buttonStyle(.borderedProminent)
+                    .tint(action == "cleanup" || action == "uninstall" ? .red : prominentAccent)
+                    .disabled(!issues.isEmpty || !hasWork || !model.canModifyGame)
+            }
+        }
+    }
+}
+
 
 @main
 struct NightCityApp: App {

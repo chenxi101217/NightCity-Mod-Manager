@@ -14,6 +14,7 @@ from tempfile import TemporaryFile, TemporaryDirectory
 from zipfile import BadZipFile
 
 import cp2077_mods as installer
+import mod_library
 from i18n import tr
 
 
@@ -28,18 +29,18 @@ def has_windows_components(package):
     return False
 
 
-def receipt_path(path, create=False):
+def receipt_path(path, create=False, digest=None):
     # A replacement at the same location must never inherit a verification claim.
     directory = installer.setup_cache_dir().parent / "port-receipts" / str(path.stat().st_size)
     if create:
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     if directory.is_dir() and not directory.is_symlink() and not directory.parent.is_symlink():
-        return directory / (installer.digest(path) + ".json")
+        return directory / ((digest or installer.digest(path)) + ".json")
 
 
-def port_warning(path):
+def port_warning(path, digest=None):
     try:
-        receipt = receipt_path(path)
+        receipt = receipt_path(path, digest=digest)
         if not receipt or not receipt.is_file() or receipt.is_symlink() or receipt.stat().st_size > 512:
             return None
         info = json.loads(receipt.read_text(encoding="utf-8"))
@@ -92,38 +93,47 @@ def catalog(source, imported, root=None, profile="crossover"):
         return []
     packages = []
     installer.progress("scan", 0, len(entries))
-    for path, group in entries.items():
-        state = "unknown"
-        try:
-            package = installer.inspect(path)
-            errors = package.errors
-            needs = set(package.needs)
-            if profile == "native" and any(rel.lower().startswith(("archive/pc/mod/", "archive/mac/mod/"))
-                                           for _, rel in package.members):
-                needs.add("archivexl")
-            needs = sorted(needs)
-            framework = package.framework
-            title = path.stem
-            if errors:
-                state = "invalid"
-            elif profile == "native" and has_windows_components(package):
-                state = "invalid"
-                errors = [tr("原生模式无法安装：包含 Windows 组件（.dll/.exe/.asi）。Windows 前置包无需安装，依赖由游戏目录内的 Mac 前置满足；Windows 版 Mod 请改用其 macOS 版本。")]
-            elif profile == "crossover" and any(
-                rel.lower().endswith(".dylib") or rel.lower().startswith("archive/mac/mod/")
-                for _, rel in package.members
-            ):
-                state, errors = "invalid", [tr("Mac 原生安装包无法安装到 CrossOver。")]
-            elif root is not None:
-                state = installer.package_state(root, package, profile)
-        except RECOVERABLE as error:
-            errors, needs, framework, title, state = [str(error)], [], None, path.stem, "invalid"
-        packages.append({"path": str(path), "title": title, "group": group, "errors": errors,
-                         "needs": needs, "framework": framework, "state": state,
-                         "portWarning": port_warning(path) if path.is_file() else None,
-                         "missingImport": group == "imported" and not path.is_file()})
-        installer.progress("scan", len(packages), len(entries))
+    with mod_library.index() as db:
+        for path, group in entries.items():
+            try:
+                row = mod_library.indexed(db, path, root, profile, group,
+                                           lambda: scan_package(path, root, profile, group))
+                if path.is_file():
+                    row["portWarning"] = port_warning(path, row.get("modID"))
+            except RECOVERABLE as error:
+                row = dict(path=str(path), title=path.stem, group=group, errors=[str(error)],
+                           needs=[], framework=None, state="invalid",
+                           missingImport=group == "imported" and not path.is_file())
+            packages.append(row)
+            installer.progress("scan", len(packages), len(entries))
     return packages
+
+
+def scan_package(path, root, profile, group):
+    state = "unknown"
+    package = installer.inspect(path)
+    errors = package.errors
+    needs = set(package.needs)
+    if profile == "native" and any(rel.lower().startswith(("archive/pc/mod/", "archive/mac/mod/"))
+                                   for _, rel in package.members):
+        needs.add("archivexl")
+    needs = sorted(needs)
+    framework = package.framework
+    title = path.stem
+    if errors:
+        state = "invalid"
+    elif profile == "native" and has_windows_components(package):
+        state = "invalid"
+        errors = [tr("原生模式无法安装：包含 Windows 组件（.dll/.exe/.asi）。Windows 前置包无需安装，依赖由游戏目录内的 Mac 前置满足；Windows 版 Mod 请改用其 macOS 版本。")]
+    elif profile == "crossover" and any(
+        rel.lower().endswith(".dylib") or rel.lower().startswith("archive/mac/mod/")
+        for _, rel in package.members
+    ):
+        state, errors = "invalid", [tr("Mac 原生安装包无法安装到 CrossOver。")]
+    elif root is not None:
+        state = installer.package_state(root, package, profile)
+    return dict(path=str(path), title=title, group=group, errors=errors, needs=needs,
+                framework=framework, state=state), package
 
 
 def history(root):
@@ -149,12 +159,14 @@ def history(root):
             records.append({
                 "id": child.name,
                 "kind": "frameworks" if data.get("kind") == "frameworks" else "mods",
+                "operation": data.get("operation"), "affectedIDs": data.get("affected"),
                 "sources": [Path(n).name for n in names if isinstance(n, str)] if isinstance(names, list) else [],
                 "rolledBackAt": date("rolledBackAt"),
                 "status": data["status"],
                 "date": date("createdAt", datetime.fromtimestamp(journal.stat().st_mtime).isoformat(timespec="seconds")),
                 "count": len(data["files"]),
-                "files": [{"path": row["path"], "replace": row["old"] is not None} for row in data["files"]],
+                "files": [{"path": row["path"], "replace": row["old"] is not None,
+                           **({"removed": True} if row["new"] == "removed" else {})} for row in data["files"]],
             })
     return sorted(records, key=lambda record: record["date"], reverse=True)
 
@@ -354,10 +366,14 @@ def execute(request, output):
         except RECOVERABLE:
             root = None
         packages = catalog(source, files, root, profile)
-        if not packages:
+        managed = []
+        if root:
+            records = mod_library.live(installer.game_path(root, installer.STATE))
+            managed = mod_library.summary(mod_library.inventory(records, profile))
+        if not packages and not managed:
             return {"ok": False, "packages": [],
                     "message": tr("没有找到 ZIP。请选择包含“mods”和“前置mods”的来源文件夹，或添加 ZIP。")}
-        return {"packages": packages, "message": tr("扫描完成")}
+        return {"packages": packages, "managed": managed, "message": tr("扫描完成")}
     if command == "port":
         action = request.get("portAction") or request.get("action")
         if action in ("import", "export"):
@@ -403,6 +419,8 @@ def execute(request, output):
                                          "lines": output.getvalue().splitlines()},
                     "message": tr("接口分析完成")}
     root = installer.find_game(profile, Path(request["game"]) if request.get("game") else None)
+    if command.startswith("library-"):
+        return mod_library.route(root, request)
     if command in ("ai-propose", "ai-build", "ai-generate"):
         import ai_port
         if profile != "native":
@@ -496,7 +514,7 @@ def execute(request, output):
     expected = request.get("expected")
     if not isinstance(expected, list):
         raise installer.ModError(tr("预览后文件状态发生变化，请重新预览再安装。"))
-    installer.install(root, entries, request.get("replace", False), profile, expected)
+    installer.install(root, entries, request.get("replace", False), profile, expected, packages=args.resolved_packages)
     return {"warnings": warnings, "report": report, **with_history(root, profile),
             "message": output.getvalue().strip().splitlines()[-1]}
 

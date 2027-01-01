@@ -7,6 +7,7 @@ Night City Mod Manager is an independent community tool for Cyberpunk 2077. Cybe
 | RED4ext.SDK-macos | Source headers and app resources | [RED4ext distribution notices](RED4ext-third-party.md), including the RED4ext.SDK MIT notice and copyright of Octavian Dima |
 | RED4ext-macOS 0.3.0 | Plugin checker and address database in PortTools | [RED4ext license](RED4ext.txt) and [third-party notices](RED4ext-runtime-third-party.md) |
 | Input Loader 0.2.3 | XML compatibility work and recorded observations | [Input Loader license](Input-Loader-MIT.txt) |
+| SQLite | Local ZIP index | [SQLite](https://sqlite.org/) via the Python sqlite3 extension |
 | CPython 3.14 | App runtime | Python Software Foundation license and included notices in Contents/Resources/Licenses/Python.txt |
 | XZ Utils / liblzma | App runtime | xz-COPYING.txt and xz-0BSD.txt in the same directory |
 | mpdecimal | App runtime | mpdecimal.txt in the same directory |

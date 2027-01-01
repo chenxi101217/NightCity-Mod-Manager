@@ -1,6 +1,6 @@
 # Release checklist
 
-**Night City Mod Manager · 3.0.0-rc.7 · Build 55 · Public prerelease**
+**Night City Mod Manager · 3.0.0-rc.8 · Build 56 · Local preview**
 
 ## Before publishing
 
@@ -11,13 +11,13 @@
 
 ## Local build prerequisites
 
-Use Apple Silicon, macOS 26 or later, the macOS 26 SDK with SwiftUI and Homebrew under `/opt/homebrew`. Run commands from the repository root. The marketing version is `3.0.0`, the release identifier is `3.0.0-rc.7`, the bundle build is `55` and the DLL export identifier is `3.0.0-rc.7-b55`.
+Use Apple Silicon, macOS 26 or later, the macOS 26 SDK with SwiftUI and Homebrew under `/opt/homebrew`. Run commands from the repository root. The marketing version is `3.0.0`, the release identifier is `3.0.0-rc.8`, the bundle build is `56` and the DLL export identifier is `3.0.0-rc.8-b56`.
 
 Both variants require the pinned checker and address database. Place the original [RED4ext-macOS-arm64-0.3.0.zip](https://github.com/codeman101/RED4ext-macos/releases/tag/v0.3.0) in an independent directory and set the absolute path below. The alternative is an already provisioned `.local-ai/eval/loader/`. The bundler verifies each extracted tool against its pinned digest.
 
 ```sh
 export NIGHTCITY_FRAMEWORK_ZIPS="/absolute/path/to/qa-offline"
-brew install python@3.14 xz zstd cmake
+brew install python@3.14 sqlite xz zstd cmake
 /opt/homebrew/bin/python3.14 -m venv .local-ai/venv
 .local-ai/venv/bin/python -m pip install --only-binary=:all: -r training/runtime-requirements.txt
 export NIGHTCITY_INCLUDE_WEIGHTS=0
@@ -34,10 +34,10 @@ bash scripts/package_release.sh
 codesign --verify --deep --strict "dist/Night City Mod Manager Preview.app"
 (cd dist && shasum -a 256 -c SHA256SUMS)
 git rev-parse HEAD
-unzip -z dist/NightCity-Mod-Manager-3.0.0-rc.7-source.zip
+unzip -z dist/NightCity-Mod-Manager-3.0.0-rc.8-source.zip
 ```
 
-The source ZIP comment should match the intended commit. The packaging script checks the extracted app signature and runtime dependencies. Build 55 is ad hoc signed and has no Apple notarization. Mention this and the experimental compatibility limits in any prerelease notes.
+The source ZIP comment should match the intended commit. The packaging script checks the extracted app signature and runtime dependencies. Build 56 is ad hoc signed and has no Apple notarization. Mention this and the experimental compatibility limits in any prerelease notes.
 
 The source bridge tests read the address database from the checkout. After building the app, copy its pinned database into the local evaluation directory before running the tests. The source bridge verifies the SHA-256 on use.
 
@@ -56,6 +56,6 @@ Use only the matching set below for this version. Never upload the entire `dist/
 
 | Local output | Purpose |
 | --- | --- |
-| `NightCity-Mod-Manager-3.0.0-rc.7-arm64.zip` | Apple Silicon app |
-| `NightCity-Mod-Manager-3.0.0-rc.7-source.zip` | Source from the same reviewed commit |
+| `NightCity-Mod-Manager-3.0.0-rc.8-arm64.zip` | Apple Silicon app |
+| `NightCity-Mod-Manager-3.0.0-rc.8-source.zip` | Source from the same reviewed commit |
 | `SHA256SUMS` | SHA-256 digests for those two files |

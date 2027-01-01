@@ -24,7 +24,7 @@ swiftc -target arm64-apple-macos26.0 -O -module-cache-path "$work/swift-cache" -
 
 mkdir -p "$apple_dir/MacOS" "$resources/Licenses" "$runtime/bin" "$stdlib/lib-dynload"
 cp "$work/NightCity" "$apple_dir/MacOS/NightCity"
-cp bridge.py "$proj/installer/ai_port.py" "$proj/installer/cp2077_mods.py" "$proj/installer/i18n.py" "$proj/installer/messages.en.json" "$resources/"
+cp bridge.py "$proj/installer/mod_library.py" "$proj/installer/ai_port.py" "$proj/installer/cp2077_mods.py" "$proj/installer/i18n.py" "$proj/installer/messages.en.json" "$resources/"
 cp "$prefix/Resources/Python.app/Contents/MacOS/Python" "$runtime/bin/python3.14"
 cp "$prefix/Python" "$runtime/lib/libpython3.14.dylib"
 python_reference="$(otool -L "$runtime/bin/python3.14" | awk '$1 ~ /^\/opt\/homebrew\/.*\/Python$/ {print $1}')"
@@ -35,10 +35,17 @@ rsync -a --exclude lib-dynload --exclude __pycache__ --exclude '*.pyc' --exclude
   --exclude '/turtledemo/' --exclude '/config-*/' "$prefix/lib/python3.14/" "$stdlib/"
 for module in _bisect _blake2 _bz2 _codecs_cn _codecs_hk _codecs_iso2022 _codecs_jp _codecs_kr \
     _codecs_tw _csv _decimal _heapq _json _lzma _md5 _multibytecodec _posixsubprocess \
-    _random _sha1 _sha2 _sha3 _struct _uuid _zstd array binascii fcntl grp math select \
+    _random _sqlite3 _sha1 _sha2 _sha3 _struct _uuid _zstd array binascii fcntl grp math select \
     unicodedata zlib pyexpat; do
   cp "$prefix/lib/python3.14/lib-dynload/"$module.*.so "$stdlib/lib-dynload/"
 done
+sqlite_module=("$stdlib"/lib-dynload/_sqlite3*.so)
+sqlite_reference="$(otool -L "$sqlite_module" | awk '$1 ~ /^\/opt\/homebrew\/.*libsqlite3/ {print $1; exit}')"
+if [[ -n "$sqlite_reference" ]]; then
+  cp "$sqlite_reference" "$runtime/lib/libsqlite3.dylib"
+  install_name_tool -id '@loader_path/libsqlite3.dylib' "$runtime/lib/libsqlite3.dylib"
+  install_name_tool -change "$sqlite_reference" '@loader_path/../../libsqlite3.dylib' "$sqlite_module"
+fi
 cp /opt/homebrew/opt/mpdecimal/COPYRIGHT.txt "$resources/Licenses/mpdecimal.txt"
 cp /opt/homebrew/opt/mpdecimal/lib/libmpdec.4.dylib /opt/homebrew/opt/xz/lib/liblzma.5.dylib /opt/homebrew/opt/zstd/lib/libzstd.1.dylib "$runtime/lib/"
 install_name_tool -id '@loader_path/libmpdec.4.dylib' "$runtime/lib/libmpdec.4.dylib"

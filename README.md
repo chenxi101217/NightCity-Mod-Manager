@@ -2,23 +2,34 @@
 
 Manage **Cyberpunk 2077** mods on Apple Silicon Macs. Preview file changes, install dependencies, roll back recorded changes and convert supported Windows mod packages for the native Steam edition. CrossOver users can manage the Windows edition in an existing bottle.
 
-[**Download for Apple Silicon**](https://github.com/chenxi101217/NightCity-Mod-Manager/releases/download/v3.0.0-rc.7/NightCity-Mod-Manager-3.0.0-rc.7-arm64.zip) · [Release notes and checksums](https://github.com/chenxi101217/NightCity-Mod-Manager/releases/tag/v3.0.0-rc.7) · [简体中文](README.zh-CN.md) · [Changelog](CHANGELOG.md)
+[**Public RC.7 downloads and checksums**](https://github.com/chenxi101217/NightCity-Mod-Manager/releases/tag/v3.0.0-rc.7) · [简体中文](README.zh-CN.md) · [Changelog](CHANGELOG.md)
 
-> **3.0.0-rc.7 · Build 55 · Public prerelease · macOS 26 or later**
+> **3.0.0-rc.8 · Build 56 · Local preview · macOS 26 or later**
 >
-> This prerelease may have bugs or incomplete features. Compatibility depends on the game build and mod.
+> RC.8 is a local preview. The link above and the screenshot below refer to RC.7. Features may be incomplete and compatibility varies by game build and mod.
 
 ![RC.7 · Mac Ports & AI with four tasks and Convert Mod ZIP selected](docs/preview-en.png)
 
 ## First install
 
-Compare the result of `shasum -a 256 NightCity-Mod-Manager-3.0.0-rc.7-arm64.zip` with the matching entry in `SHA256SUMS` before extracting it. Open **Night City Mod Manager Preview.app**. This build is ad hoc signed and has no Apple notarization. The window title is **Night City Mod Manager**.
+Compare the result of `shasum -a 256 NightCity-Mod-Manager-3.0.0-rc.8-arm64.zip` with the matching entry in `SHA256SUMS` before extracting it. Open **Night City Mod Manager Preview.app**. This build is ad hoc signed and has no Apple notarization. The window title is **Night City Mod Manager**.
 
 1. **Setup guide**. Quit the game. Select the language, appearance and game edition. Detect or choose the game folder, review prerequisites and select a separate source folder. The guide installs nothing. Skip it at any time and reopen it from **Help & Feedback → Open setup guide**. See [clean setup](#set-up-a-clean-game) for a fresh installation.
 2. **Add ZIPs.** Drag ZIPs into **Mod Library** or click **Add ZIPs…** (⌘O). For a collection, select a source folder in **Settings → Mod Source & Additional Requirements**, place ZIPs under `mods/` and click **Rescan** (⌘R). The app remembers imported ZIPs separately for each edition. Use **Locate…** after moving a file. Removing a row keeps the original ZIP.
 3. **Review changes.** Select mods and click **Preview install** (⇧⌘P). **Install Preview** is below the package list in **Mod Library**. Check dependencies, order, conflicts and replacements. **Replacements only** filters the display. Installation applies the entire plan. Resolve conflicts and preview again after changing inputs.
 4. **Install and launch.** With the game closed, click **Install…** and confirm. Sign in to Steam before using **Launch game** for the Steam edition.
 5. **Undo changes.** Open **History → Show files** to inspect paths. Use **Roll back…** on a record or **Roll back all…** to work backwards. Use **Recover…** for interrupted transactions. If a file changed after installation, review it before retrying. Keep the game directory’s `.cp2077-mod-installer/` backups. Bulk rollback checks the entire chain of backups and changes before starting. Keep damaged records and restore their original journals from backup.
+
+## Manage installed mods
+
+Quit the game and open **Mod Library → Mod Manager**. RC.8 records file ownership for new, eligible mod installations. Use **History** to roll back older installations, frameworks and special runtimes as whole transactions.
+
+- **Mod details.** Inspect file ownership and add a version, author, tags, favorites or private notes. Preview the changes before enabling, disabling or uninstalling a mod. Disabling keeps the entry for later use. Uninstalling removes it. Both keep your ZIP and any identical files another enabled mod still uses.
+- **Profiles.** Select **New**, start with **Use enabled** or choose individual mods, name the profile and save. Edit the name and save to rename, or use **Duplicate** for a separate copy. **Disable all** clears the draft selection. Review additions, replacements and removals with **Preview switch…** before confirming. Exported JSON contains the edition, names, versions and ZIP fingerprints. It excludes archives, paths and private notes. After import, supply matching ZIPs and install missing requirements before switching.
+- **Conflicts.** Check destination collisions, external edits, dependency issues and possible script name clashes. Matching script names are a hint. Review each warning and resolve blocking conflicts before previewing again.
+- **Restore points.** Save a named point or use an automatic snapshot from before a batch change. Review the file differences before restoring. Points cover managed mod files only and depend on recorded transactions and backups. Rolling back a source transaction can invalidate a point. Game saves are outside this scope. **Preview cleanup…** lists verified backups of completed rollbacks. Deletion requires confirmation.
+
+Rescans use a local SQLite index. The manager rechecks source files or backups and affected destinations before applying changes.
 
 ## Set up a clean game
 

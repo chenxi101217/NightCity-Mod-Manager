@@ -2,6 +2,14 @@
 
 Each release candidate has one entry. Build numbers identify iterations within a candidate. The [public RC.3 prerelease](https://github.com/chenxi101217/NightCity-Mod-Manager/releases/tag/v3.0.0-rc.3) includes RC.2. RC.4 and RC.5 were local previews.
 
+## 3.0.0-rc.8 — Local preview · Build 56
+
+- Track ownership of individual files in new mod installations. Disable, enable or uninstall a single mod while retaining identical shared files and restoring previous contents where available.
+- Save, duplicate, rename and exchange profiles by ZIP checksum. Preview file changes and check dependencies before switching.
+- Inspect ownership, possible script name collisions, external edits and related history. Keep favorites, tags and notes locally.
+- Save restore points and preview cleanup of unused backups from completed rollbacks. Older installations and framework changes keep their transaction-level rollback workflow.
+- Cache unchanged ZIP inspections in SQLite and recheck inputs before making changes.
+
 ## [3.0.0-rc.7](https://github.com/chenxi101217/NightCity-Mod-Manager/releases/tag/v3.0.0-rc.7) — Public prerelease · Build 55
 
 Upgrading from RC.6 preserves your preferences and the existing model cache.

@@ -5,7 +5,7 @@ import sys
 
 bundle = Path(sys.argv[1]).resolve()
 resources = bundle / "Contents/Resources"
-for relative in ("dll_export.py", "mod_export.py", "port_contract.py", "port_library.py", "PortTools/red4ext_plugin_check","PortTools/cyberpunk2077_addresses.json",
+for relative in ("mod_library.py", "Runtime/lib/python3.14/lib-dynload/_sqlite3.cpython-314-darwin.so", "dll_export.py", "mod_export.py", "port_contract.py", "port_library.py", "PortTools/red4ext_plugin_check","PortTools/cyberpunk2077_addresses.json",
                  "Licenses/Input-Loader-MIT.txt","behavior_stage.py", "lifecycle.py", "evaluation/lifecycle_oracle.py", "behavior_runtime/Registration.hpp",
                  "behavior_runtime/StateProbe.cpp", "runtime_cache.py", "dll_trial.py", "behavior_project.py", "native_evidence.py", "behavior_model.py", "behavior_choices.py",
                  "behavior_runtime/Transform.hpp", "evaluation/native.py", "evaluation/host.cpp",

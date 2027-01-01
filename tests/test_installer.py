@@ -86,6 +86,96 @@ class InstallerTest(unittest.TestCase):
             renamed.unlink()
             self.assertTrue(row("en")["missingImport"])
 
+    def apply_set(self, action, ids=(), **options):
+        fields = dict(action=action, ids=list(ids), **options)
+        plan = self.call("library-plan", **fields)
+        self.assertTrue(plan["ok"], plan)
+        self.assertFalse(plan["issues"], plan)
+        result = self.call("library-apply", token=plan["token"], **fields)
+        self.assertTrue(result["ok"], result)
+        return plan
+
+    def test_individual_toggle_shared_files_and_restore_point(self):
+        other = self.pack.with_name("Other.zip")
+        with ZipFile(other, "w") as archive:
+            archive.writestr("archive/pc/mod/metro.archive", b"RDARtest")
+            archive.writestr("archive/pc/mod/other.archive", b"RDARmore")
+        opts = dict(files=[str(self.pack), str(other)])
+        plan = self.call("plan", **opts)
+        self.assertEqual(len(plan["changes"]), 3)
+        self.assertTrue(self.call("install", **opts, expected=plan["changes"], replace=True)["ok"])
+        keys = [mods.digest(p) for p in (self.pack, other)]
+        info = self.call("library-info", ids=keys[:1])
+        self.assertIn("shared", {f["status"] for f in info["contents"]})
+        self.assertTrue(self.call("library-save", label="My selection")["ok"])
+        point = next(p for p in self.call("library-points")["points"] if p["name"])
+        self.assertEqual(len(point["files"]), 3)
+        self.pack.unlink()
+        other.unlink()
+        self.assertEqual(len(self.apply_set("disable", keys[:1])["delta"]), 1)
+        self.assertEqual(self.first.read_bytes(), b"RDARold")
+        self.assertTrue(self.second.exists())
+        self.apply_set("enable", keys[:1])
+        self.assertEqual(self.first.read_bytes(), b"RDARnew")
+        self.apply_set("uninstall", keys[1:])
+        self.assertTrue(self.second.exists())
+        self.assertFalse(self.first.with_name("other.archive").exists())
+        self.apply_set("switch", [])
+        self.assertFalse(self.second.exists())
+        self.apply_set("restore", point=point["id"])
+        self.assertTrue(self.first.with_name("other.archive").exists())
+        self.assertTrue(self.call("reset")["ok"])
+        self.assertEqual(self.first.read_bytes(), b"RDARold")
+        self.assertFalse(self.second.exists())
+        self.assertTrue(self.call("library-points")["reclaim"])
+        self.apply_set("cleanup")
+        self.assertEqual(self.call("library-points")["reclaim"], 0)
+        self.assertTrue(self.call("history")["history"])
+
+    def test_profile_does_not_claim_existing_unmanaged_files(self):
+        self.first.write_bytes(b"RDARnew")
+        self.second.write_bytes(b"RDARtest")
+        result = self.call("library-plan", action="switch", ids=[mods.digest(self.pack)])
+        self.assertFalse(result["ok"])
+        self.assertFalse(self.call("scan")["managed"])
+        self.assertEqual(self.first.read_bytes(), b"RDARnew")
+        self.assertEqual(self.second.read_bytes(), b"RDARtest")
+
+    def test_preview_binds_zip_files_and_external_edits(self):
+        ids = [mods.digest(self.pack)]
+        self.apply_set("switch", ids)
+        review = self.call("library-plan", action="disable", ids=ids)
+        self.first.write_bytes(b"RDARext")
+        blocked = self.call("library-apply", action="disable", ids=ids, token=review["token"])
+        self.assertFalse(blocked["ok"])
+        self.assertEqual(self.first.read_bytes(), b"RDARext")
+        self.assertTrue(self.second.is_file())
+        conflicts = self.call("library-conflicts")["issues"]
+        self.assertEqual(conflicts[0]["reason"], "external")
+        self.first.write_bytes(b"RDARnew")
+        self.apply_set("disable", ids)
+        last = next(row for row in self.call("history")["history"] if row.get("operation") == "disable")
+        self.assertTrue(self.call("rollback", transaction=last["id"])["ok"])
+        self.assertEqual(self.second.read_bytes(), b"RDARtest")
+        self.assertTrue(self.call("scan")["managed"][0]["active"])
+        self.assertFalse(self.call("library-plan", action="switch", ids=["a"*64])["ok"])
+
+    def test_switch_conflicts_and_changed_zip(self):
+        other = self.pack.with_name("Other.zip")
+        with ZipFile(other, "w") as archive:
+            archive.writestr("archive/pc/mod/lights.archive", b"RDARother")
+        fields = dict(action="switch", ids=[mods.digest(self.pack), mods.digest(other)],
+                      files=[str(self.pack), str(other)])
+        plan = self.call("library-plan", **fields)
+        self.assertEqual(plan["issues"][0]["reason"], "collision")
+        self.assertFalse(self.call("library-apply", token=plan["token"], **fields)["ok"])
+        fields["ids"].pop()
+        plan = self.call("library-plan", **fields)
+        self.pack.write_bytes(other.read_bytes())
+        self.assertFalse(self.call("library-apply", token=plan["token"], **fields)["ok"])
+        self.assertEqual(self.first.read_bytes(), b"RDARold")
+        self.assertFalse(self.second.exists())
+
     def test_changed_destination_same_length_invalidates_preview(self):
         plan = self.call("plan")["changes"]
         self.first.write_bytes(b"RDARxyz")

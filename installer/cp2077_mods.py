@@ -871,6 +871,7 @@ def resolve_packages(args, root, profile, chosen):
 def plan(args, root):
     binary, game_info = check_game(root, args.profile)
     packages = choose_packages(args, root, args.profile)
+    args.resolved_packages = packages
     return plan_destinations(args.profile, root, game_info, packages)
 
 
@@ -898,7 +899,14 @@ def plan_destinations(profile, root, game_info, packages):
                 raise ModError(tr("{p0} 是 Mac 原生包，不能装到 CrossOver").format(p0=item.path.name))
             key = folded(rel)
             if key in destinations:
-                first, _, target = destinations[key]
+                first, earlier, target = destinations[key]
+                if (key not in conflicts and target == rel and first != item.path
+                        and isinstance(first, Path) and isinstance(item.path, Path)
+                        and earlier.file_size == info.file_size and earlier.CRC == info.CRC):
+                    with ZipFile(first) as left, ZipFile(item.path) as right:
+                        with left.open(earlier) as a, right.open(info) as b:
+                            if stream_digest(a) == stream_digest(b):
+                                continue
                 conflict = conflicts.setdefault(key, {"path": target, "packages": [str(first)]})
                 conflict["packages"].append(str(item.path))
             else:
@@ -1045,7 +1053,7 @@ def restore_actions(root, transaction, data, projected=None):
                 runtime_cache.fail()
         elif current_hash == old_hash:
             continue
-        elif current_hash != row["new"]:
+        elif current_hash != (None if row["new"] == "removed" and data.get("kind") == "management" else row["new"]):
             raise ModError(tr("文件在安装后已变化，已停止回退 {p0}").format(p0=rel))
         actions.append((rel, backup if old_hash else None, current_hash, old_hash, runtime))
         if projected is not None:
@@ -1072,13 +1080,15 @@ def restore(root, transaction, data):
             if digest(temp) != old_hash:
                 raise ModError(tr("备份缺失或已改变 {p0}").format(p0=rel))
         target = game_path(root, rel)
-        if not target.is_file() or digest(target) != current_hash:
+        if ((current_hash is None and target.exists()) or
+                (current_hash is not None and (not target.is_file() or digest(target) != current_hash))):
             raise ModError(tr("文件在安装后已变化，已停止回退 {p0}").format(p0=rel))
         if runtime and not runtime_cache.owns(target,transaction.name,rel,current_hash):
             runtime_cache.fail()
         if backup is None:
             target.unlink()
         else:
+            target.parent.mkdir(parents=True, exist_ok=True)
             temp.replace(target)
         progress("restore", index, len(actions))
     write_json(journal, {**data, "status": "rolled-back", "rolledBackAt": time.time()})
@@ -1127,7 +1137,7 @@ def incomplete(state):
 
 
 def install(root, entries, replace, profile="crossover", expected=None, setup_hash=None,
-            takeover=False, runtime_outputs=None):
+            takeover=False, runtime_outputs=None, packages=None):
     with lock(root) as state:
         require_readable_history(state)
         unfinished = incomplete(state)
@@ -1201,6 +1211,9 @@ def install(root, entries, replace, profile="crossover", expected=None, setup_ha
             data = {"status": "pending", "files": rows+reserved, "createdAt": time.time(),
                     "kind": "frameworks" if setup_hash is not None else "mods",
                     "sources": [] if setup_hash is not None else list(dict.fromkeys(p[0].name for p in pending))}
+            if packages and not runtime_outputs and setup_hash is None:
+                import mod_library
+                mod_library.record_install(root, state, data, profile, packages)
             if runtime_outputs is not None:
                 runtime_cache.stamp(root,transaction,data,runtime_outputs)
             write_json(journal, data)
@@ -1240,6 +1253,9 @@ def rollback(root, transaction_id):
         if unfinished and transaction_id not in unfinished:
             raise ModError(tr("存在未完成的安装，请先回退 ") + ", ".join(unfinished))
         if data["status"] != "rolled-back":
+            if "library" in data and data["status"] == "installed":
+                import mod_library
+                mod_library.check_latest(state, transaction_id)
             restore(root, transaction, data)
         print(tr("已回退 {p0}").format(p0=transaction_id))
 
