@@ -348,7 +348,7 @@ struct Record: Decodable, Identifiable {
     }
     var label: String {
         switch status {
-        case "installed": tr("已安装", "Installed")
+        case "installed": operation == nil ? tr("已安装", "Installed") : tr("已完成", "Completed")
         case "pending": tr("安装中断", "Installation interrupted")
         case "rolling-back": tr("回退中断", "Rollback interrupted")
         case "rolled-back": tr("已回退", "Rolled back")
@@ -3037,8 +3037,8 @@ struct InstallerView: View {
                         Text(backupText)
                             .font(.system(size: 24, weight: .semibold, design: .rounded))
                             .monospacedDigit()
-                        Text(tr("这里统计当前游戏目录中已记录的备份。回退会复制备份以还原原文件，不会删除备份或释放其占用的空间。此处不能直接清理备份。",
-                                "This counts recorded backups in the current game directory. Rolling back copies files from backups without deleting them or freeing their space. Backups cannot be cleared here."))
+                        Text(tr("回退后备份仍会保留。打开「恢复点与清理」可预览并删除已回退且核验通过的备份。",
+                                "Backups remain after rollback. Open Restore points & cleanup to review and remove verified backups of completed rollbacks."))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -4993,6 +4993,7 @@ struct ManagedMod: Decodable, Identifiable {
     let fileCount: Int
     let installed, updated: Double
     let needs: [String]
+    var portWarning: String? = nil
 }
 
 struct ManagedFile: Decodable, Identifiable {
@@ -5290,7 +5291,12 @@ private struct LibraryScreen: View {
     private func date(_ time: Double) -> String {
         Date(timeIntervalSince1970: time).formatted(date: .numeric, time: .shortened)
     }
-    private func size(_ bytes: Int64) -> String { ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
+    private func size(_ bytes: Int64) -> String {
+        bytes == 0 ? "0 B" : ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    }
+    private func fileCount(_ count: Int) -> String {
+        tr("\(count) 个文件", count == 1 ? "1 file" : "\(count) files")
+    }
     private func state(_ item: ManagedMod) -> String {
         if item.active { return tr("已启用", "Enabled") }
         return item.installed == 0 ? tr("候选包", "Candidate") : tr("已停用", "Disabled")
@@ -5445,10 +5451,9 @@ private struct LibraryScreen: View {
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("\(state(item))  ·  \(size(item.size))  ·  \(item.fileCount) " + tr("个文件", "files")).fontWeight(.medium)
+                    Text("\(state(item))  ·  \(size(item.size))  ·  \(fileCount(item.fileCount))").fontWeight(.medium)
                     if let pkg {
                         Text(display(pkg.path)).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-                        if let warning = pkg.portWarning { Text(warning).foregroundStyle(.orange) }
                         let copies = model.packages.filter { $0.modID == item.id }
                         if copies.count > 1 {
                             DisclosureGroup(tr("找到 \(copies.count) 份相同 ZIP", "\(copies.count) identical ZIPs")) {
@@ -5458,6 +5463,9 @@ private struct LibraryScreen: View {
                     } else {
                         Text(tr("来源 ZIP 未找到。已管理文件可从事务备份恢复。", "Source ZIP missing. Tracked files can be restored from transaction backups."))
                             .foregroundStyle(.secondary)
+                    }
+                    if let warning = pkg?.portWarning ?? item.portWarning {
+                        Text(warning).foregroundStyle(.orange)
                     }
                     if item.installed > 0 {
                         Text(tr("首次安装 \(date(item.installed)) · 上次变更 \(date(item.updated))",
@@ -5653,7 +5661,7 @@ private struct LibraryScreen: View {
                                 }.disabled(!point.available || !model.canModifyGame)
                             }
                             if !point.names.isEmpty { Text(point.names.joined(separator: listSeparator())).lineLimit(2) }
-                            DisclosureGroup(tr("\(point.files.count) 个文件", "\(point.files.count) files")) {
+                            DisclosureGroup(fileCount(point.files.count)) {
                                 LazyVStack(alignment: .leading) {
                                     ForEach(point.files, id: \.self) { path in Text(verbatim: path).font(.caption.monospaced()) }
                                 }
@@ -5679,7 +5687,8 @@ private struct LibraryScreen: View {
         let action = ui.pending?.action ?? ""
         let hasWork = !rows.isEmpty || !affected.isEmpty
         let keys = Set(ui.pending?.ids ?? [])
-        let warnings = Set(model.packages.filter { keys.contains($0.modID ?? "") }.compactMap(\.portWarning))
+        let warnings = Set(reply.warnings ?? []).union(
+            model.packages.filter { keys.contains($0.modID ?? "") }.compactMap(\.portWarning))
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text(operationTitle(action)).font(.headline)

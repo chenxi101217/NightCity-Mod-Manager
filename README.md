@@ -57,7 +57,7 @@ The public kit includes the SDK and the NightCityCheck example. Third-party game
 
 **Experimental AI porting** can be offered for a full ZIP with one to four unmatched RED4ext plugins and parseable REDscript native declarations. A bare DLL cannot use this option. External providers require confirmation and can receive scripts, source and compiler feedback. The offline model has a narrower scope. The Input Loader 0.2.3 XML export has host and recorded Windows comparisons, with two known differences in 18 scenarios. In-game behavior remains unverified. A successful build alone cannot establish gameplay compatibility.
 
-The app stores the verification scope of new exports locally by ZIP content. Renaming a file preserves the warning. Older or external packages may have no record. A missing warning does not establish compatibility.
+The app stores the verification scope of new exports locally by ZIP content. Renaming a file preserves the warning. Managed mods retain their local warnings even if you move the original ZIP out of the library. Older or external packages may have no record. A missing warning does not establish compatibility.
 
 [Porting guide](docs/PORTING.md) · [Offline models](docs/LOCAL_AI.md) · [Behavior evaluation](evaluation/README.md) · [Data disclosure](licenses/NOTICE.md)
 

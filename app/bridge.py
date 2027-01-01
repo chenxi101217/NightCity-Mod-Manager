@@ -29,18 +29,22 @@ def has_windows_components(package):
     return False
 
 
-def receipt_path(path, create=False, digest=None):
+def receipt_path(path, create=False, digest=None, size=None):
     # A replacement at the same location must never inherit a verification claim.
-    directory = installer.setup_cache_dir().parent / "port-receipts" / str(path.stat().st_size)
+    if size is None:
+        size = path.stat().st_size
+    if type(size) is not int or size < 0 or (digest is not None and not mod_library.identifier(digest)):
+        return None
+    directory = installer.setup_cache_dir().parent / "port-receipts" / str(size)
     if create:
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     if directory.is_dir() and not directory.is_symlink() and not directory.parent.is_symlink():
         return directory / ((digest or installer.digest(path)) + ".json")
 
 
-def port_warning(path, digest=None):
+def port_warning(path, digest=None, size=None):
     try:
-        receipt = receipt_path(path, digest=digest)
+        receipt = receipt_path(path, digest=digest, size=size)
         if not receipt or not receipt.is_file() or receipt.is_symlink() or receipt.stat().st_size > 512:
             return None
         info = json.loads(receipt.read_text(encoding="utf-8"))
@@ -370,6 +374,8 @@ def execute(request, output):
         if root:
             records = mod_library.live(installer.game_path(root, installer.STATE))
             managed = mod_library.summary(mod_library.inventory(records, profile))
+            for item in managed:
+                item["portWarning"] = port_warning(None, item["id"], item["size"])
         if not packages and not managed:
             return {"ok": False, "packages": [],
                     "message": tr("没有找到 ZIP。请选择包含“mods”和“前置mods”的来源文件夹，或添加 ZIP。")}
@@ -420,7 +426,15 @@ def execute(request, output):
                     "message": tr("接口分析完成")}
     root = installer.find_game(profile, Path(request["game"]) if request.get("game") else None)
     if command.startswith("library-"):
-        return mod_library.route(root, request)
+        result = mod_library.route(root, request)
+        if "checkReceipts" in result:
+            warnings = []
+            for key, size in result.pop("checkReceipts"):
+                warning = port_warning(None, key, size)
+                if warning and warning not in warnings:
+                    warnings.append(warning)
+            result["warnings"] = warnings
+        return result
     if command in ("ai-propose", "ai-build", "ai-generate"):
         import ai_port
         if profile != "native":

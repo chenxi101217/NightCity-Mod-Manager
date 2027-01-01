@@ -141,6 +141,31 @@ class InstallerTest(unittest.TestCase):
         self.assertEqual(self.first.read_bytes(), b"RDARnew")
         self.assertEqual(self.second.read_bytes(), b"RDARtest")
 
+    def test_port_warning_survives_disabled_mod_and_removed_zip(self):
+        with patch.dict(os.environ, {"HOME": str(self.source.parent)}):
+            key = mods.digest(self.pack)
+            folder = mods.setup_cache_dir().parent / "port-receipts" / str(self.pack.stat().st_size)
+            folder.mkdir(parents=True)
+            (folder / (key + ".json")).write_text(json.dumps({"kind": "static"}))
+            self.apply_set("switch", [key])
+            self.apply_set("disable", [key])
+            self.pack.unlink()
+            row = self.call("scan", files=[])["managed"][0]
+            self.assertIn("experimental", row["portWarning"].lower())
+            review = self.call("library-plan", "zh", action="enable", ids=[key], files=[])
+            self.assertIn("实验性", review["warnings"][0])
+            self.assertFalse(self.second.exists())
+
+    def test_cleanup_preserves_changed_backup(self):
+        self.apply_set("switch", [mods.digest(self.pack)])
+        self.assertTrue(self.call("reset")["ok"])
+        backup = next((self.game / mods.STATE).glob("*/backup/archive/pc/mod/lights.archive"))
+        backup.write_bytes(b"changed")
+        review = self.call("library-plan", action="cleanup")
+        self.assertEqual(review["delta"], [])
+        self.assertEqual(self.call("library-points")["reclaim"], 0)
+        self.assertEqual(backup.read_bytes(), b"changed")
+
     def test_preview_binds_zip_files_and_external_edits(self):
         ids = [mods.digest(self.pack)]
         self.apply_set("switch", ids)

@@ -151,6 +151,14 @@ def inventory(records, edition):
             raise mods.ModError(tr("游戏目录的管理记录属于另一种游戏模式。请检查设置。"))
         seen = set()
         for item in lib["items"]:
+            if not isinstance(item, dict) or type(item.get("active")) is not bool:
+                invalid()
+            if not (type(item.get("size")) is int and item["size"] >= 0
+                    and isinstance(item.get("files"), dict) and len(item["files"]) == item.get("fileCount")
+                    and isinstance(item.get("name"), str) and "/" not in item["name"]
+                    and isinstance(item.get("needs"), list) and all(n in mods.FRAMEWORKS for n in item["needs"])
+                    and all(isinstance(item.get(f), (int, float)) for f in ("installed", "updated"))):
+                invalid()
             if not identifier(item["id"]) or item["id"] in seen or not manageable(item["files"]):
                 invalid()
             seen.add(item["id"])
@@ -332,7 +340,7 @@ def obsolete(state):
             for file in data["files"]:
                 if file["old"]:
                     path = mods.game_path(state, key + "/backup/" + file["path"])
-                    if path.is_file() and path.stat().st_nlink == 1:
+                    if path.is_file() and path.stat().st_nlink == 1 and mods.digest(path) == file["old"]:
                         yield key, file["path"], file["old"], path
 
 
@@ -642,13 +650,16 @@ def route(root, request):
                             message=tr("仅清理已回退记录的备份，保留记录、恢复点和活动备份。"))
             if request.get("token") != token or any(mods.digest(p) != h for _, _, h, p in files):
                 changed()
-            for _, _, _, p in files:
+            for key, rel, h, p in files:
+                if mods.game_path(state, key + "/backup/" + rel) != p or p.stat().st_nlink != 1:
+                    changed()
                 p.unlink()
             return dict(message=tr("已清理不再使用的备份。"))
         target, payloads, rows, issues, token, ids, names = switch_plan(
             root, state, records, lib, request, checkpoints(state, records, edition))
         if operation == "library-plan":
-            return dict(delta=rows, token=token, issues=issues, affected=names,
+            receipts = [(m["id"], m["size"]) for m in active(target) if m["id"] in ids]
+            return dict(delta=rows, token=token, issues=issues, affected=names, checkReceipts=receipts,
                         message=tr("请先解决冲突。") if issues else
                         tr("请核对变更。原始 ZIP 不会被删除。"))
         if not request.get("token") or request["token"] != token or issues or not (ids or rows):

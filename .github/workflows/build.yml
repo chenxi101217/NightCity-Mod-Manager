@@ -7,7 +7,7 @@ jobs:
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
-      - run: brew install python@3.14 xz zstd cmake
+      - run: brew install python@3.14 sqlite xz zstd cmake
       - run: /opt/homebrew/bin/python3.14 -m venv .local-ai/venv
       - run: |
           .local-ai/venv/bin/python -m pip install --only-binary=:all: -r training/runtime-requirements.txt
